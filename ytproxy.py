@@ -4,8 +4,8 @@ from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs, quote
 
 os.environ["PATH"] = os.path.expanduser("~/yt") + os.pathsep + os.environ.get("PATH", "")
-PORT = 8000
-HLS_DIR = "/tmp/ytproxy_hls"
+PORT = 8001
+HLS_DIR = "/tmp/ytproxy_test_hls"
 DEFAULT_Q = "720p60"
 QUALITIES = {
     "720p60": "bv[height<=720][vcodec^=avc1]+ba[acodec^=mp4a]/b[height<=720][vcodec^=avc1][acodec^=mp4a]",
@@ -34,12 +34,12 @@ def page(body):
             "<meta name='viewport' content='width=device-width,initial-scale=1,user-scalable=no'>"
             "<meta name='apple-mobile-web-app-capable' content='yes'>"
             "<meta name='apple-mobile-web-app-status-bar-style' content='black'>"
-            "<meta name='apple-mobile-web-app-title' content='YT Proxy'>"
+            "<meta name='apple-mobile-web-app-title' content='YT Test'>"
             "<link rel='apple-touch-icon' href='/icon.png'>"
-            "<title>YT Proxy</title><style>" + CSS + "</style></head><body>" + body + STAY_JS + "</body></html>")
+            "<title>YT Test</title><style>" + CSS + "</style></head><body>" + body + STAY_JS + "</body></html>")
 
 def form(q=""):
-    return ("<p style='margin:0 0 8px'><a href='javascript:history.back()'>&#9664; Back</a> &nbsp; <a href='/'>Home</a></p>"
+    return ("<p style='margin:0 0 8px'><a href='javascript:history.back()'>&#9664; Back</a> &nbsp; <a href='/'>Home</a> &nbsp; <a href='/'>YT Test &middot; 8001</a></p>"
             "<form action='/search'><input type='text' name='q' placeholder='Search YouTube or paste a link' value='"
             + html.escape(q, quote=True) + "'> <button>Go</button></form>")
 
@@ -70,12 +70,12 @@ def start_stream(vid, quality):
             "-hls_flags", "delete_segments",
             "-hls_segment_filename", os.path.join(HLS_DIR, "seg%d.ts"),
             os.path.join(HLS_DIR, "stream.m3u8")]
-    log = open("/tmp/ytproxy_ffmpeg.log", "w")
+    log = open("/tmp/ytproxy_test_ffmpeg.log", "w")
     state["proc"] = subprocess.Popen(cmd, stdout=log, stderr=log)
     for _ in range(90):
         time.sleep(0.5)
         if state["proc"].poll() is not None:
-            return "ffmpeg stopped early. See /tmp/ytproxy_ffmpeg.log"
+            return "ffmpeg stopped early. See /tmp/ytproxy_test_ffmpeg.log"
         try:
             with open(os.path.join(HLS_DIR, "stream.m3u8")) as f:
                 if f.read().count(".ts") >= 2:
@@ -102,6 +102,66 @@ def search(q):
             pass
     return out
 
+# Keep slow feed requests off the playback path.
+feed_slots = threading.BoundedSemaphore(2)
+
+def feed_html(key):
+    if not feed_slots.acquire(False):
+        return 'Two checks are running. Try again shortly.'
+    try:
+        r = subprocess.run(['node', os.path.join(os.path.dirname(__file__), 'feed.mjs'), key],
+                           capture_output=True, text=True, timeout=25)
+        if r.returncode:
+            print('Feed check failed', key, r.stderr[-400:],flush=True)
+            return 'Request failed. See Docker logs for ytproxy-test. Playback is independent.'
+        items = json.loads(r.stdout.strip().splitlines()[-1])['items']
+        if not items:
+            return '0 videos returned. YouTube may leave a signed-out feed empty.'
+        rows = ['<p class="m">%d unique videos returned by YouTube (signed out)</p>' % len(items)]
+        for item in items:
+            vid = item['id']
+            if not ID_RE.fullmatch(vid):
+                continue
+            rows.append('<div class="r"><a href="/watch?v=%s"><img src="/thumb?v=%s">%s</a>'
+                        '<div class="m">%s &nbsp; %s</div></div>' %
+                        (vid, vid, html.escape(item['title']),html.escape(item['by']),html.escape(item['duration'])))
+        return ''.join(rows)
+    except subprocess.TimeoutExpired:
+        return 'Request timed out after 25 seconds. Reload to retry.'
+    except (OSError, ValueError, TypeError, IndexError, KeyError):
+        return 'Cannot read the response from the YouTube.js helper.'
+    finally:
+        feed_slots.release()
+
+def uploads():
+    try:
+        with open('/sample/uploads.json') as src:
+            items=json.load(src)
+    except (OSError, ValueError):
+        return ''
+    out=['<h3>From your subscriptions</h3><p class="m">Sample from your last import. Tap Related to check suggestions without playing.</p>']
+    if not items: out.append('<p>No public uploads in the sample.</p>')
+    for item in items:
+        vid=item['id']
+        if ID_RE.fullmatch(vid):
+            out.append('<div class="r"><a href="/watch?v=%s"><img src="/thumb?v=%s">%s</a>'
+                       '<div class="m">%s</div><p><a href="/check?v=%s">Related</a></p></div>' %
+                       (vid,vid,html.escape(item['title']),html.escape(item['by']),vid))
+    return ''.join(out)
+
+def panel(key):
+    return """<h3>%s</h3><div id="feed">Checking YouTube...</div>
+<script>
+(function(){
+ var area=document.getElementById('feed'), req=new XMLHttpRequest();
+ req.open('GET','/feed?v=%s',true);
+ req.onreadystatechange=function(){
+  if(req.readyState===4)area.innerHTML=req.status===200?req.responseText:'Network error. Try again.';
+ };
+ req.send();
+})();
+</script>""" % ('Signed-out Home' if key=='home' else 'Up next', key)
+
 class H(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
@@ -123,7 +183,17 @@ class H(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         q = parse_qs(u.query)
         if u.path == "/":
-            return self.send(200, page(form()))
+            return self.send(200, page(form() + uploads() + """<h3>Recommendation tests</h3>
+<p>Try a feed without starting video playback.</p>
+<p><a href="/check?v=aqz-KE-bpKQ">Up next for Big Buck Bunny</a></p>
+<p><a href="/check?v=jNQXAC9IVRw">Up next for Me at the zoo</a></p>
+<p><a href="/check?v=home">Check signed-out Home</a></p>
+<p class="m">Or search above and tap a video. Up next loads below the player.</p>"""))
+        if u.path in ("/feed","/check"):
+            key = q.get("v",[""])[0]
+            if key != 'home' and not ID_RE.fullmatch(key):
+                return self.send(400, "Invalid video ID")
+            return self.send(200, feed_html(key) if u.path == "/feed" else page(form()+panel(key)))
         if u.path == "/search":
             term = q.get("q", [""])[0].strip()
             m = URL_RE.search(term)
@@ -153,13 +223,16 @@ class H(BaseHTTPRequestHandler):
                 return self.send(400, "bad id")
             print("Watching:", vid, ql)
             with lock:
-                err = start_stream(vid, ql)
+                try:
+                    err = start_stream(vid, ql)
+                except (subprocess.TimeoutExpired, OSError):
+                    err = 'Stream startup failed or timed out.' 
             if err:
-                return self.send(500, page(form() + "<p>" + html.escape(err) + "</p>"))
+                return self.send(500, page(form() + "<p>" + html.escape(err) + "</p>"+panel(vid)))
             links = " | ".join("<a href='/watch?v=" + vid + "&q=" + k + "'>" + k + "</a>" for k in QUALITIES)
             body = (form() + "<video controls playsinline webkit-playsinline src='/hls/stream.m3u8'></video>"
                     "<p class='m'>Quality: " + links + "</p>")
-            return self.send(200, page(body))
+            return self.send(200, page(body + panel(vid)))
         if u.path in ("/icon.png", "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png"):
             return self.send(200, ICON, "image/png")
         if u.path == "/thumb":
@@ -172,7 +245,7 @@ class H(BaseHTTPRequestHandler):
         if u.path.startswith("/hls/"):
             name = os.path.basename(u.path)
             full = os.path.join(HLS_DIR, name)
-            if not os.path.isfile(full):
+            if not re.fullmatch(r"stream[.]m3u8|seg[0-9]+[.]ts", name) or not os.path.isfile(full):
                 return self.send(404, "not found")
             with open(full, "rb") as f:
                 data = f.read()
