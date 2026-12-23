@@ -141,3 +141,5 @@ Access denied? Confirm the test user, Desktop client and API project match.
 If a feed fails, inspect Docker Desktop > ytproxy-test > Logs.
 If reporting a problem, share the step and error only. Remove URLs,
 identifiers, credentials and personal information first.
+
+r13: adds /audio?v=VIDEOID, which streams that video as MP3 for bots and players. Nothing is saved to disk.

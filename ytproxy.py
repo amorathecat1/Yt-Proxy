@@ -538,6 +538,56 @@ MIX_PAGE="""<h2><a class="side" href="/mix">Shuffle &#8635;</a>For You</h2>
 })();
 </script>"""
 
+AUDIO_SLOTS = threading.BoundedSemaphore(2)
+
+def audio_stream(h, vid):
+    """Stream one video's audio as MP3 (for bots and players). Nothing is written to disk."""
+    if not ID_RE.fullmatch(vid): return h.send(400, 'Invalid video ID')
+    try:
+        formats, _ = lookup_formats(vid, False)
+        remember(vid, formats)
+    except Exception as exc:
+        return h.send(502, 'Lookup failed: ' + describe(exc))
+    audios = candidates(formats, DEFAULT_Q, hls=False)[1]
+    if not audios:
+        for f in formats:
+            try:
+                if (f.get('vcodec') or '').lower() in ('none', '') and (f.get('protocol') or '') == 'https':
+                    validate_media(f['url']); audios.append(f)
+            except (TypeError, ValueError): continue
+    if not audios: return h.send(404, 'No audio format found')
+    f = audios[0]
+    if not AUDIO_SLOTS.acquire(blocking=False): return h.send(503, 'Busy')
+    proc = None
+    try:
+        cmd = ['ffmpeg', '-nostdin', '-loglevel', 'error']
+        headers = ''
+        for key, value in (f.get('http_headers') or {}).items():
+            if key.lower() in {'user-agent', 'accept', 'accept-language', 'referer', 'origin'} and isinstance(value, str) and re.fullmatch(r'[ -~]+', value):
+                headers += key + ': ' + value + '\r\n'
+        if headers: cmd += ['-headers', headers]
+        cmd += ['-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '5', '-i', f['url'],
+                '-vn', '-c:a', 'libmp3lame', '-b:a', '128k', '-f', 'mp3', 'pipe:1']
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        first = proc.stdout.read(16384)
+        if not first: return h.send(502, 'Could not read audio')
+        h.send_response(200)
+        h.send_header('Content-Type', 'audio/mpeg')
+        h.send_header('Cache-Control', 'no-store')
+        h.send_header('Connection', 'close')
+        h.end_headers()
+        h.wfile.write(first)
+        while True:
+            chunk = proc.stdout.read(16384)
+            if not chunk: break
+            h.wfile.write(chunk)
+    except (BrokenPipeError, ConnectionResetError):
+        pass
+    finally:
+        if proc and proc.poll() is None: proc.kill()
+        if proc: proc.wait()
+        AUDIO_SLOTS.release()
+
 class H(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
@@ -595,6 +645,7 @@ class H(BaseHTTPRequestHandler):
             if key != 'home' and not ID_RE.fullmatch(key):
                 return self.send(400, "Invalid video ID")
             return self.send(200, feed_html(key) if u.path == "/feed" else page(form()+panel(key)))
+        if u.path == '/audio': return audio_stream(self, q.get('v',[''])[0])
         if u.path == "/search":
             term = q.get("q", [""])[0].strip()
             m = URL_RE.search(term)
