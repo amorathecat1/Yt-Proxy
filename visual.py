@@ -39,7 +39,13 @@ h2,h3{font-size:23px;letter-spacing:-.5px;margin:19px 0 12px}h3{font-size:20px}
 aside .card{width:100%}aside h3{margin:13px 0}aside .m{font-size:13px}
 video{display:block;width:100%;height:auto;max-height:74vh;max-height:calc(100vh - 166px);object-fit:contain;background:black;border-radius:10px}
 video:-webkit-full-screen{max-height:none;height:100%}video:fullscreen{max-height:none;height:100%}
-.quality{margin:14px 0}.quality a{margin:3px;padding:9px 12px}.quality .selected{border-color:#ff283e}
+.quality{margin:14px 0}.quality a{margin:3px;padding:9px 12px}.quality .selected{background:#f6f6f8;color:#101013;border-color:#fff}
+.quality{background:#1b1b20;border:1px solid #33333c;border-radius:12px;padding:12px}
+.quality a.btn{min-height:44px;line-height:24px;margin:3px 4px 3px 0}
+.quality strong{display:block;font-size:18px;margin-bottom:5px}
+.quality .m{display:block;margin:5px 0}
+#actual{color:#89e6c2}
+
 .player h2{margin:13px 0 6px}.save{float:right;margin:0 0 8px 10px}.player .m{word-wrap:break-word}
 .player p a,.hint a{color:#ff7481}.hint{line-height:1.5;color:#ceced6}.clear{clear:both}
 #toast{position:fixed;bottom:20px;left:5%;padding:12px;background:#33333c;border-radius:10px}
@@ -55,7 +61,7 @@ def form(q='',active=''):
     return """<header><div class="wrap"><div class="top"><button id="hamb" aria-label="Menu" aria-expanded="false"><i></i></button>
 <a href="/" class="brand"><span class="logo"></span>YT Proxy</a>
 <form action="/search"><input type="text" name="q" placeholder="Search or paste a link" aria-label="Search or paste a link" value="%s"><button aria-label="Search"><i></i></button></form></div>
-<div id="tools" hidden><a class="btn" href="/library">Library</a><a class="btn" href="/likes">Liked videos</a><a class="btn" href="/playlists">Playlists</a><a class="btn" href="/tests">Playback tests</a> <span class="m">8001 r13 Manual</span></div>
+<div id="tools" hidden><a class="btn" href="/library">Library</a><a class="btn" href="/likes">Liked videos</a><a class="btn" href="/playlists">Playlists</a> <span class="m">8001 r13 Manual</span></div>
 <nav>%s</nav></div></header><main>"""%(e(q),nav)
 
 def data():
@@ -79,7 +85,7 @@ def card(x,related=False,seed='',direct=False):
     if str(x.get('views','')).isdigit(): info+=' &middot; '+format(int(x['views']),',')+' views'
     extra='<small>Related to '+e(seed)+'</small>' if seed else ''
     if related: extra+='<a class="more" href="/check?v='+k+'">Related</a>'
-    if direct: extra+='<a class="more" href="/classic?v='+k+'">Classic</a>'
+
     return ('<div class="card"><a data-vid="%s" data-by="%s" href="/%s?v=%s"><span class="shot"><img alt="" src="/thumb?v=%s">%s</span><strong>%s</strong><small>%s</small></a>%s</div>'%
             (k,by,'direct' if direct else 'watch',k,k,duration,e(x.get('title')),info,extra))
 
@@ -135,7 +141,7 @@ def shelf(path,q):
         else:
             body+='<h2>Find a video</h2><p class="hint">Search above or paste a YouTube link. To see subscriptions here, run login.bat on your PC. <a href="/library">Library setup</a></p>'
         if d.get('likes'):body+='<h2><a class="side" href="/likes">See all &#8250;</a>Liked videos</h2>'+grid(videos(d,d['likes'][:3]))
-        return body+'<a class="row" href="/mix">For You &#8250;<small>Mix related videos from your subscriptions</small></a><a class="row" href="/tests">Playback tests <small>YT Proxy &middot; 8001 r13 Manual</small></a>'
+        return body+'<a class="row" href="/mix">For You &#8250;<small>Mix related videos from your subscriptions</small></a>'
     if path=='/library':
         stamp=e(d.get('updated') or ('Earlier subscription sample' if items else 'No import yet'))
         return head+'<h2>YouTube library</h2>'+refresh_bar(d)+''.join('<a class="row" href="/%s">%s &#8250;<small>%s</small></a>'%(url,title,count) for url,title,count in [('subs','Subscriptions',str(len(items))+' uploads'),('channels','Channels',str(len(d.get('channels',[])))+' subscriptions'),('likes','Liked videos',len(d.get('likes',[]))),('playlists','Public playlists',len(d.get('lists',[])))])+'''<p class="hint">Manual updates only. Refresh checks all channels. Use login.bat on the PC to reconnect or change import options. Anyone who can reach this proxy can see imported data.</p><p class="m">History and Watch Later stay in this browser.</p>'''

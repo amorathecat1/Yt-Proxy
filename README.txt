@@ -1,64 +1,30 @@
-YT PROXY   /   R12   /   PORT 8001 TEST
-Windows 11, x64 Docker Desktop running Linux containers
+YT Proxy r14  /  Windows Docker Desktop  /  port 8001
 
-Your usual app stays on 8000. This copy uses a different image, container,
-storage and port. Home Screen link handling is retained.
-No change to your existing shortcut is needed.
+Update
+Extract into the existing proxy folder, keeping client.json private.
+Run start.bat and wait for both containers. Close and reopen the iPad app.
+Your existing Docker volumes and shortcut are reused. No login is needed
+unless the account is unlinked or authorization has expired.
 
-1. START OR UPDATE
-Already on R11? Extract all files over the existing test folder or use a
-new folder. Keep client.json private. Your imported sample lives in the
-same Docker volume. An existing R11 login carries over. No new login needed.
+Playback
+Choose 1080p60 (default), 720p60, 480p or 360p. Tapping a choice reloads
+the player and remembers that limit in a browser cookie. Playback may
+need another tap. Live and compatibility playback can lose position.
+The first two allow up to 60 fps, the last two up to 30. Lower frame
+rates and sizes are possible, depending on available H.264/AAC streams.
+The resolution next to Playing comes from the video element. Source
+fps and optional approximate bitrate come from stream metadata. They
+are not a measurement of frames displayed or network throughput.
+Native HLS relays segments. Compatibility playback repackages streams
+with FFmpeg. Both keep the original video encoding. Compatibility
+playback uses one shared session. 1080p60 may exceed the original
+Mini's capabilities. If playback stutters or stalls, choose 720p60.
+A reported playback error above 720p triggers a lower-quality retry.
+Refresh on Home, Library or Subscriptions requests a manual update.
+Use only on your trusted home network.
 
-Extract the entire ZIP into its own folder, e.g. G:\ytproxy-test.
-Start Docker Desktop. Double-click start.bat and wait for the build.
-No browser opens automatically. Tap the menu at top left to see 8001 r12.
-The command window can be closed once the test starts.
-On the Mini use Safari and the same PC address as usual but end it in
-:8001 instead of :8000. Example http://192.0.2.50:8001
-Use your PC's actual IP. If desired, add a separate YT Test shortcut
-to test standalone playback. Do not delete your original shortcut.
-Use only on a trusted private home network. Do not forward ports.
-The test page is plain HTTP. Anyone who can reach 8001 can see the
-sample and control test playback. No accounts or pairing on that page.
+Google sign-in (optional)
 
-2. YOUR NEW HOME SCREEN
-The existing subscription sample displays immediately. For a new connection,
-run login.bat after starting R12. Choose S for subscriptions or F to include
-likes and public playlists. Open http://127.0.0.1:8765/start manually on
-that PC when prompted. Use the same Google project and client.json.
-After connecting, open Library to follow the first import.
-Refresh Home on the iPad after it finishes.
-
-Library shows the last import time and lists. For You mixes related results
-based on your subscription uploads. Up next appears beside the player in
-landscape, below it in portrait. Use the menu for playback tests.
-History and Watch Later are local to this browser and address. Safari and a
-Home Screen shortcut may have separate storage. Tap + Watch Later on the
-player to save a video. Tap Saved to undo. Each local list holds 100 items.
-A Direct video watched for 5 seconds with over 8 seconds left can resume
-when reopened. Classic uses a sliding window and cannot reliably resume.
-To delete local lists open History or Watch Later and choose Clear list.
-
-TEST PLAYBACK
-Search, pasted links, subscriptions, For You and Up Next all try Direct HLS.
-The default prefers 720p60, then 720p30 and lower compatible HLS streams
-down through 360p. Quality buttons set ceilings. The status line shows the
-actual selected source. Direct uses H.264 video and separate AAC audio.
-The proxy relays those segments without FFmpeg. It remembers successful
-lookups in RAM for five minutes (up to 12 videos). Fresh lookup skips it.
-
-If Direct cannot start, Classic uses FFmpeg to repackage compatible streams.
-A reported player error switches to Classic once. Tap Play again if needed.
-If Safari stalls silently, tap Classic manually. Switching to Classic can
-restart the video. Its seek range may be shorter. Live streams use Classic.
-The service cannot guarantee playback of every video.
-
-Try the Sample benchmark and then reopen it to check Cached lookup.
-Try https://youtu.be/jNQXAC9IVRw for a 30 fps test. Look below the player
-for Direct plus format numbers or Classic plus the fallback reason.
-
-3. GOOGLE SIGN-IN TEST (optional, only on the Windows PC)
 No API key needed. This uses your own Google Desktop OAuth client.
 Keep the client JSON private. Never send it, codes or cookies to anyone.
 
@@ -130,7 +96,7 @@ signout.bat or clear-sample.bat disconnects and deletes imported data. Reload Ho
 visit https://myaccount.google.com/connections and remove YT Proxy Test.
 Delete client.json when done if you no longer want local sign-in.
 stop.bat stops both containers and keeps the authorization and data.
-To remove all test data, clear the sample first, stop the test, then run
+To remove all saved data, clear the sample first, stop the proxy, then run
 docker volume rm ytproxy-test-sample ytproxy-test-auth ytproxy-test-jobs
 docker image rm ytproxy-test:local
 A missing test-login container when stopping is normal.

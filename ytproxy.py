@@ -6,12 +6,12 @@ from urllib.parse import urlparse, parse_qs, quote
 os.environ["PATH"] = os.path.expanduser("~/yt") + os.pathsep + os.environ.get("PATH", "")
 PORT = 8001
 HLS_DIR = "/tmp/ytproxy_test_hls"
-DEFAULT_Q = "720p60"
-QUALITIES = {
-    "720p60": "bv[width<=1280][height<=720][fps<=60][vcodec^=avc1]+ba[acodec^=mp4a]/b[width<=1280][height<=720][fps<=60][vcodec^=avc1][acodec^=mp4a]",
-    "720p30": "bv[width<=1280][height<=720][fps<=30][vcodec^=avc1]+ba[acodec^=mp4a]/b[width<=1280][height<=720][fps<=30][vcodec^=avc1][acodec^=mp4a]",
-    "480p": "bv[width<=1280][height<=480][fps<=30][vcodec^=avc1]+ba[acodec^=mp4a]/b[width<=1280][height<=480][fps<=30][vcodec^=avc1][acodec^=mp4a]",
-}
+DEFAULT_Q = "1080p60"
+CAPS = {'1080p60':(1080,60),'720p60':(720,60),'480p':(480,30),'360p':(360,30)}
+def selector(h,fps):
+    limits='[width<=%d][height<=%d][fps<=%d][vcodec^=avc1]'%(1920 if h==1080 else 1280,h,fps)
+    return 'bv'+limits+'+ba[acodec^=mp4a]/b'+limits+'[acodec^=mp4a]'
+QUALITIES={k:selector(*cap) for k,cap in CAPS.items()}
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 URL_RE = re.compile(r"(?:v=|youtu\.be/|shorts/|live/|embed/)([A-Za-z0-9_-]{11})")
 state = {"proc": None}
@@ -69,7 +69,7 @@ def read_errors(pipe, report):
                 report.append(message)
                 record(message)
 
-def start_stream(vid, quality, marks=None, verify_first=True, prepared=None):
+def start_stream(vid, quality, marks=None, verify_first=True, prepared=None,source=None):
     if marks is None:
         marks = []
     began = time.monotonic()
@@ -78,12 +78,14 @@ def start_stream(vid, quality, marks=None, verify_first=True, prepared=None):
     if quality not in QUALITIES:
         quality = DEFAULT_Q
     with open(LOG,'w') as out:
-        print('YT Test 8001 r12 | requested=' + quality, file=out)
+        print('YT Proxy | requested=' + quality, file=out)
     if prepared:
         began=time.monotonic()
         error=launch(prepared)
         marks.append(('FFmpeg (reused lookup)',time.monotonic()-began))
-        if not error: return None
+        if not error:
+            if source is not None:source.update(prepared[0])
+            return None
         record('Retrying with verified formats')
         verify_first=True
     for retry in (False,True):
@@ -119,6 +121,7 @@ def start_stream(vid, quality, marks=None, verify_first=True, prepared=None):
         began = time.monotonic()
         try:
             error = launch(inputs[:2])
+            if not error and source is not None:source.update(inputs[0])
         finally:
             marks.append(('FFmpeg retry' if retry else 'FFmpeg', time.monotonic()-began))
         if not error or 'HTTP 403' not in error or retry:
@@ -181,7 +184,7 @@ def launch(inputs):
     record(summary)
     if error:
         stop_stream()
-        return error + " " + (", ".join(report) if report else "See the test log for the startup summary.")
+        return error + " " + (", ".join(report) if report else "See the playback log for the startup summary.")
     return None
 
 def fmt_dur(s):
@@ -249,7 +252,7 @@ sessions = OrderedDict()
 session_lock = threading.Lock()
 slots = threading.BoundedSemaphore(6)
 MIME = 'application/vnd.apple.mpegurl'
-BENCH = 'aqz-KE-bpKQ'
+
 
 def validate_media(url):
     u = urlsplit(url)
@@ -307,7 +310,7 @@ def describe(e):
 # Short lived, memory-only cache. Store format descriptors, never media.
 cache_lock = threading.Lock()
 cache = OrderedDict()
-CAPS = {'720p60':(720,60),'720p30':(720,30),'480p':(480,30)}
+
 KNOWN = {'311':(1280,720,60,'avc1.640020'),'232':(1280,720,30,'avc1.4d401f'),
          '231':(854,480,30,'avc1.4d401f'),'230':(640,360,30,'avc1.4d401e')}
 
@@ -327,7 +330,7 @@ def lookup_formats(vid, fresh):
     data=json.loads(r.stdout)
     if r.returncode or data.get('is_live') or data.get('live_status')=='is_live':
         raise ValueError('Use Classic')
-    fields=('url','format_id','protocol','vcodec','acodec','width','height','fps','tbr','abr',
+    fields=('url','format_id','protocol','vcodec','acodec','width','height','fps','tbr','vbr','abr',
             'language_preference','http_headers','has_drm','audio_channels','format_note')
     formats=[{k:f[k] for k in fields if k in f} for f in data['formats'] if f.get('url') and not f.get('has_drm')]
     if formats:
@@ -367,8 +370,8 @@ def candidates(formats,quality,hls=True):
             fps=float(f.get('fps') or defaults[2])
             v=v or defaults[3]
             if not re.fullmatch(r'avc1[.](?:42|4d|64)[0-9a-f]{4}',v) or a not in ('','none'): continue
-            if not (0<w<=1280 and 0<h<=height and 360<=min(w,h) and 0<fps<=rate): continue
-            videos.append(((min(w,h),fps,w*h,tag=='311',float(f.get('tbr') or 0)),
+            if not (0<w<=(1920 if height==1080 else 1280) and 0<h<=height and 360<=min(w,h) and 0<fps<=rate): continue
+            videos.append(((min(w,h),fps,w*h,float(f.get('tbr') or 0),tag=='311'),
                            dict(f,width=w,height=h,fps=fps,vcodec=v)))
         except (TypeError,ValueError,OverflowError):
             continue
@@ -383,7 +386,45 @@ def get_track(group,kind):
     raise ValueError('No compatible playlist')
 
 def quality_links(vid,selected=DEFAULT_Q):
-    return ''.join('<a class="btn %s" href="/watch?v=%s&amp;q=%s">%s</a>'%('selected' if k==selected else '',vid,k,k) for k in QUALITIES)
+    return ''.join('<a class="btn %s" href="/watch?v=%s&amp;q=%s&amp;choose=1">%s</a>'%('selected' if k==selected else '',vid,k,k) for k in QUALITIES)
+
+def controls(vid,quality,source):
+    def number(field):
+        try:
+            value=float(source.get(field) or 0)
+            return value if 0<value<1000000 else 0
+        except (TypeError,ValueError,OverflowError):return 0
+    h,w,fps=number('height'),number('width'),number('fps')
+    detail=['Source %d × %d'%(w,h) if w and h else 'Source size unknown']
+    if fps:detail.append('%g fps'%round(fps,2))
+    detail.append('H.264')
+    rate=number('vbr') or number('tbr')
+    if rate:detail.append('~%.2f Mbps listed'%(rate/1000))
+    return ('<div class="quality"><strong id="actual">Waiting for video…</strong>'
+            '<span class="m">'+ ' · '.join(detail)+'</span>'
+            '<span class="m">Preferred quality · tap to reload and remember</span>'+quality_links(vid,quality)+
+            '</div><div class="m" id="status"></div>'+MONITOR.replace('MAX_HEIGHT',str(CAPS[quality][0])))
+
+MONITOR="""<script>
+(function(){
+ var v=document.querySelector('video'),line=document.getElementById('actual'),s=document.getElementById('status');
+ var start=0,first='';
+ function show(){
+  var w=v.videoWidth,h=v.videoHeight;
+  var state=v.ended?'Ended':v.paused?'Ready':v.readyState<3?'Buffering':'Playing';
+  if(v.paused&&v.currentTime>0&&!v.ended)state='Paused';
+  line.textContent=v.error?'Playback error':w&&h?state+' · '+h+'p ('+w+' × '+h+')'+(h<MAX_HEIGHT?' · below limit':''):'Waiting for video…';
+  s.textContent=(first?first+' | ':'')+'Duration '+(isFinite(v.duration)?Math.round(v.duration)+'s':v.duration===Infinity?'Live':'unknown');
+ }
+ v.addEventListener('play',function(){if(!start)start=Date.now();});
+ v.addEventListener('playing',function(){
+  if(!first&&start)first='Play to playing '+((Date.now()-start)/1000).toFixed(2)+'s';
+  show();
+ });
+ ['loadedmetadata','durationchange','resize','waiting','pause','ended','error','canplay'].forEach(function(k){v.addEventListener(k,show);});
+ show();
+})();
+</script>"""
 
 def direct_page(vid,quality,fresh,marks):
     start=time.monotonic()
@@ -396,6 +437,10 @@ def direct_page(vid,quality,fresh,marks):
         stage='No matching H.264 + AAC HLS pair'
         videos,audios=candidates(formats,quality)
         if not videos or not audios: return None,stage,formats
+        if quality=='1080p60' and videos[0]['height']<1080:
+            progressive,sound=candidates(formats,quality,hls=False)
+            if progressive and sound and progressive[0]['height']==1080:
+                return None,'1080p available via stream copy',formats
         stage='HLS playlists unavailable'
         with ThreadPoolExecutor(max_workers=2) as pool:
             vf=pool.submit(get_track,videos,'v')
@@ -419,27 +464,22 @@ def direct_page(vid,quality,fresh,marks):
         summary+=' | '.join('%s %.2fs'%m for m in marks)
         print(summary,flush=True)
         classic='/classic?v='+vid+'&q='+quality
+        recovery=('/watch?v='+vid+'&q=720p60' if v['height']>720 else classic+'&failed=1')
         body=watch(vid,*formats[0].get('display',('','')))+('<video id="direct" preload="metadata" controls playsinline webkit-playsinline src="/relay/'+token+'/master.m3u8"></video>'+INFO+
-            '<div class="quality">Quality '+quality_links(vid,quality)+'</div>'
-            '<div class="m">'+summary+'</div><div class="m" id="status">Tap Play.</div>'
-            '<p><a href="'+html.escape(classic)+'">Classic (FFmpeg)</a> &nbsp; '
-            '<a href="/watch?v='+vid+'&amp;q='+quality+'&amp;fresh=1">Fresh lookup</a></p>')+"""
+            controls(vid,quality,v)+'<div class="m">Native HLS · '+summary+'</div>'
+            '<p><a href="'+html.escape(classic)+'">Use compatibility player</a></p>')+"""
 <script>
 (function(){
- var v=document.getElementById('direct'), s=document.getElementById('status'), t=0, first='', switching=false;
+ var v=document.getElementById('direct'), s=document.getElementById('status'), switching=false;
  function failed(){
   if(switching || (v.error && v.error.code===1))return;
   switching=true;
-  s.textContent='Direct HLS failed. Switching to Classic...';
-  window.location.replace('%s&failed=1');
+  s.textContent='Retrying playback…';
+  window.location.replace('%s');
  }
- v.addEventListener('play',function(){if(!t)t=Date.now();});
- v.addEventListener('playing',function(){
- if(!first && t)first='Play to playing '+((Date.now()-t)/1000).toFixed(2)+'s';
- s.textContent=first+' | '+v.videoWidth+' x '+v.videoHeight+' | Duration '+(isFinite(v.duration)?Math.round(v.duration)+'s':'unknown');});
  v.addEventListener('error',failed);if(v.error)failed();
 })();
-</script>"""%classic+END+panel(vid)+CLOSE
+</script>"""%recovery+END+panel(vid)+CLOSE
         return body,None,[]
     except Exception as e:
         print('Direct:',stage,describe(e),flush=True)
@@ -597,6 +637,8 @@ class H(BaseHTTPRequestHandler):
             body = body.encode("utf-8")
         try:
             self.send_response(code)
+            if getattr(self,'preference',None) in CAPS:
+                self.send_header("Set-Cookie","yt_quality="+self.preference+"; Path=/; Max-Age=31536000; SameSite=Lax")
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-cache")
@@ -633,16 +675,9 @@ class H(BaseHTTPRequestHandler):
         if u.path=='/mix-items': return self.send(200,make_mix())
         if u.path in ('/','/subs','/library','/likes','/history','/later','/playlists','/playlist','/channels'):
             return self.send(200,page(shelf(u.path,q)))
-        if u.path == '/tests':
-            return self.send(200,page(form()+'<h2>Playback tests</h2><p>Sample benchmark</p><a class="btn" href="/direct?v='+BENCH+'">Direct HLS</a> <a class="btn" href="/classic?v='+BENCH+'">Classic</a>'+"""<h3>Recommendation tests</h3>
-<p>Try a feed without starting video playback.</p>
-<p><a href="/check?v=aqz-KE-bpKQ">Up next for Big Buck Bunny</a></p>
-<p><a href="/check?v=jNQXAC9IVRw">Up next for Me at the zoo</a></p>
-<p><a href="/check?v=home">Check signed-out Home</a></p>
-<p class="m">Or search above and tap a video. Up next loads below the player.</p>"""))
         if u.path in ("/feed","/check"):
             key = q.get("v",[""])[0]
-            if key != 'home' and not ID_RE.fullmatch(key):
+            if not ID_RE.fullmatch(key):
                 return self.send(400, "Invalid video ID")
             return self.send(200, feed_html(key) if u.path == "/feed" else page(form()+panel(key)))
         if u.path == '/audio': return audio_stream(self, q.get('v',[''])[0])
@@ -666,11 +701,13 @@ class H(BaseHTTPRequestHandler):
             return self.send(200,page(form(term)+'<h2>Search results</h2>'+('<div class="grid">'+rows+'</div>' if rows else '<p>No results.</p>')))
         if u.path in ("/watch","/direct","/classic"):
             vid = q.get("v", [""])[0]
-            ql = q.get("q", [DEFAULT_Q])[0]
+            saved=re.search(r'(?:^|; *)yt_quality=([0-9p]+)(?:;|$)',self.headers.get('Cookie',''))
+            ql=q.get('q',[saved[1] if saved else DEFAULT_Q])[0]
             if not ID_RE.fullmatch(vid):
                 return self.send(400, "bad id")
             if ql not in QUALITIES:
                 ql = DEFAULT_Q
+            if "choose" in q and ql in CAPS:self.preference=ql
             verify_first = q.get('mode',['checked'])[0] != 'standard'
             print("Watching:", vid, ql)
             arrival = time.monotonic()
@@ -689,23 +726,27 @@ class H(BaseHTTPRequestHandler):
             with lock:
                 marks.append(('Queue',time.monotonic()-queued))
                 try:
-                    err = start_stream(vid, ql, marks, verify_first,prepared)
+                    source={}
+                    err = start_stream(vid, ql, marks, verify_first,prepared,source)
                 except (subprocess.TimeoutExpired, OSError):
                     err = 'Stream startup failed or timed out.' 
                 marks.append(('Server total',time.monotonic()-arrival))
                 timing = ' | '.join('%s %.2fs' % item for item in marks)
                 print(timing, flush=True)
                 record(timing)
-            label='Classic (FFmpeg)' + (' &mdash; '+reason if reason else '')
+            label='Compatibility (FFmpeg stream copy)' + (' &mdash; '+reason if reason else '')
             stats='<p class="m">'+label+' | '+timing+'</p>'
             stats+='<p><a href="/watch?v='+vid+'&amp;q='+ql+'&amp;fresh=1">Retry Direct HLS</a></p>'
-            alt, name = ('standard','R5 lookup') if verify_first else ('checked','R6 checked lookup')
-            stats += '<p class="m"><a href="/classic?v=%s&amp;q=%s&amp;mode=%s">Restart with %s</a></p>' % (vid,ql,alt,name)
+            alt='standard' if verify_first else 'checked'
+            stats+='<p><a href="/classic?v=%s&amp;q=%s&amp;mode=%s">Retry with alternate lookup</a></p>'%(vid,ql,alt)
             links = quality_links(vid,ql)
             if err:
                 return self.send(500, page(form() + "<p>" + html.escape(err) + "</p><p>Try another quality: "+links+"</p>"+stats+panel(vid)))
+            rescue=''
+            if ql=='1080p60' and (source.get('height') or 0)>720:
+                rescue="<script>document.querySelector('video').addEventListener('error',function(){if(this.error && this.error.code!==1)location.replace('/watch?v="+vid+"&q=720p60');});</script>"
             body = (watch(vid,*(formats[0].get('display',('','')) if formats else ('',''))) + "<video controls playsinline webkit-playsinline src='/hls/stream.m3u8'></video>"+INFO+
-                    "<p class='quality'>Quality " + links + "</p>")
+                    controls(vid,ql,source)+rescue)
             return self.send(200, page(body + stats + END + panel(vid)+CLOSE))
         if u.path in ("/icon.png", "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png"):
             return self.send(200, ICON, "image/png")
