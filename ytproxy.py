@@ -42,7 +42,7 @@ def page(body):
             "<title>YT Test</title><style>" + CSS + "</style></head><body>" + body + STAY_JS + "</body></html>")
 
 def form(q=""):
-    return ("<p style='margin:0 0 8px'><a href='javascript:history.back()'>&#9664; Back</a> &nbsp; <a href='/'>Home</a> &nbsp; <a href='/'>YT Test &middot; 8001 r6</a></p>"
+    return ("<p style='margin:0 0 8px'><a href='javascript:history.back()'>&#9664; Back</a> &nbsp; <a href='/'>Home</a> &nbsp; <a href='/'>YT Test &middot; 8001 r7</a></p>"
             "<form action='/search'><input type='text' name='q' placeholder='Search YouTube or paste a link' value='"
             + html.escape(q, quote=True) + "'> <button>Go</button></form>")
 
@@ -91,7 +91,7 @@ def start_stream(vid, quality, marks=None, verify_first=True):
     if quality not in QUALITIES:
         quality = DEFAULT_Q
     with open(LOG,'w') as out:
-        print('YT Test 8001 r6 | requested=' + quality, file=out)
+        print('YT Test 8001 r7 | requested=' + quality, file=out)
     for retry in (False,True):
         verify = verify_first or retry
         record('Checking formats' if verify else 'Standard lookup')
@@ -268,11 +268,152 @@ def panel(key):
 })();
 </script>""" % ('Signed-out Home' if key=='home' else 'Up next', key)
 
+from concurrent.futures import ThreadPoolExecutor
+import secrets
+from collections import OrderedDict
+from urllib.parse import urljoin, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.error import HTTPError
+
+sessions = OrderedDict()
+session_lock = threading.Lock()
+slots = threading.BoundedSemaphore(6)
+MIME = 'application/vnd.apple.mpegurl'
+BENCH = 'aqz-KE-bpKQ'
+
+def validate_media(url):
+    u = urlsplit(url)
+    if u.scheme != 'https' or not (u.hostname or '').endswith('.googlevideo.com') or u.port not in (443,None) or u.username is not None:
+        raise ValueError()
+    return url
+
+class Redirect(HTTPRedirectHandler):
+    def redirect_request(self,req,fp,code,msg,headers,newurl):
+        return super().redirect_request(req,fp,code,msg,headers,validate_media(newurl))
+
+def fetch_media(url, headers, limit):
+    req = Request(validate_media(url), headers={k:v for k,v in headers.items() if k.lower() in
+        ('user-agent','accept','accept-language','origin','referer')})
+    with build_opener(Redirect).open(req,timeout=14) as r:
+        data=r.read(limit+1)
+        if not data or len(data)>limit or (r.headers.get('Content-Length') and len(data)!=int(r.headers['Content-Length'])):
+            raise ValueError()
+        return data,r.geturl()
+
+def track(item, kind):
+    headers=item.get('http_headers') or {}
+    raw,base=fetch_media(item['url'],headers,3*1024*1024)
+    lines=raw.decode('utf-8-sig').splitlines()
+    if not lines or lines[0].strip()!='#EXTM3U' or '#EXT-X-ENDLIST' not in lines:
+        raise ValueError()
+    out=['#EXTM3U','#EXT-X-VERSION:3']
+    urls=[]
+    pending=False
+    for line in lines[1:]:
+        line=line.strip()
+        if not line: continue
+        if line.startswith('#EXTINF:'):
+            if pending: raise ValueError()
+            seconds=line[8:].split(',')[0]
+            if not re.fullmatch(r'[0-9]+(?:[.][0-9]+)?',seconds): raise ValueError()
+            out.append('#EXTINF:'+seconds+',')
+            pending=True
+        elif re.fullmatch('#EXT-X-(TARGETDURATION|MEDIA-SEQUENCE):[0-9]+',line) or line=='#EXT-X-DISCONTINUITY':
+            out.append(line)
+        elif line.startswith(('#EXT-X-KEY','#EXT-X-MAP','#EXT-X-BYTERANGE','#EXT-X-STREAM-INF','#EXT-X-GAP')):
+            raise ValueError()
+        elif not line.startswith('#'):
+            if not pending: raise ValueError()
+            out.append(kind+str(len(urls))+('.ts' if kind=='v' else '.aac'))
+            urls.append(validate_media(urljoin(base,line)))
+            pending=False
+    if pending or not urls or not any(l.startswith('#EXT-X-TARGETDURATION:') for l in out):
+        raise ValueError()
+    return '\n'.join(out+['#EXT-X-ENDLIST','']),urls,headers
+
+def describe(e):
+    return 'HTTP '+str(e.code) if isinstance(e,HTTPError) else type(e).__name__
+
+def direct_page(vid):
+    fallback='<p><a href="/watch?v='+vid+'">Play with R6 (FFmpeg)</a> &nbsp; <a href="/direct?v='+vid+'">Retry Direct</a></p>'
+    start=time.monotonic()
+    stage='Link lookup'
+    try:
+        r=subprocess.run(['yt-dlp','--no-playlist','--skip-download','-J','https://www.youtube.com/watch?v='+vid],
+                         capture_output=True,timeout=60)
+        formats=json.loads(r.stdout)['formats']
+        lookup=time.monotonic()
+        def pick(key):
+            return next((i for i in formats if i.get('protocol','').startswith('m3u8') and
+                (i['format_id'].split('-')[0]==key or '/itag/'+key+'/' in i.get('url',''))),None)
+        v,a=pick('311'),pick('234')
+        if not v or not a:
+            return form()+'<p>311 + 234 unavailable in this lookup. Try R6.</p>'+fallback
+        stage='Playlist lookup'
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            vf=pool.submit(track,v,'v')
+            af=pool.submit(track,a,'a')
+            video,audio=vf.result(),af.result()
+        with lock: stop_stream()
+        token=secrets.token_hex(12)
+        master=('#EXTM3U\n#EXT-X-VERSION:3\n'
+                '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Default",DEFAULT=YES,AUTOSELECT=YES,URI="a.m3u8"\n'
+                '#EXT-X-STREAM-INF:BANDWIDTH=5500000,RESOLUTION=1280x720,CODECS="avc1.640020,mp4a.40.2",AUDIO="aud"\nv.m3u8\n')
+        with session_lock:
+            sessions[token]={'master':master,'v':video,'a':audio}
+            while len(sessions)>3: sessions.popitem(last=False)
+        now=time.monotonic()
+        summary='Direct 311 + 234 | Lookup %.2fs | Playlists %.2fs | Server total %.2fs'%(lookup-start,now-lookup,now-start)
+        print(summary,flush=True)
+        return form()+('<video id="direct" preload="metadata" controls playsinline webkit-playsinline src="/relay/'+token+'/master.m3u8"></video>'
+            '<div class="m">'+summary+'</div><div class="m" id="status">Tap Play. Check sound and seeking.</div>')+fallback+"""
+<script>
+(function(){
+ var v=document.getElementById('direct'), s=document.getElementById('status'), t=0, first='';
+ function failed(){s.textContent='Player error '+(v.error?v.error.code:'')+'. Try R6.';}
+ v.addEventListener('play',function(){if(!t)t=Date.now();});
+ v.addEventListener('playing',function(){
+ if(!first && t)first='Play to playing '+((Date.now()-t)/1000).toFixed(2)+'s';
+ s.textContent=first+' | '+v.videoWidth+' x '+v.videoHeight+' | Duration '+(isFinite(v.duration)?Math.round(v.duration)+'s':'unknown');});
+ v.addEventListener('error',failed);if(v.error)failed();
+})();
+</script>"""+panel(vid)
+    except Exception as e:
+        return form()+'<p>'+stage+' failed ('+describe(e)+').</p>'+fallback
+
+def relay(h,path):
+    m=re.fullmatch(r'/relay/([0-9a-f]{24})/(master[.]m3u8|[av][.]m3u8|v[0-9]{1,6}[.]ts|a[0-9]{1,6}[.]aac)',path)
+    if not m: return h.send(404,'Unknown path')
+    token,name=m.groups()
+    with session_lock: session=sessions.get(token)
+    if not session: return h.send(410,'Session expired')
+    if name=='master.m3u8': return h.send(200,session['master'],MIME)
+    listing,urls,headers=session[name[0]]
+    if name.endswith('.m3u8'): return h.send(200,listing,MIME)
+    n=int(name[1:].split('.')[0])
+    if n>=len(urls): return h.send(404,'Unknown segment')
+    try:
+        with slots:
+            data,_=fetch_media(urls[n],headers,16*1024*1024)
+        if n==0:
+            print('First',name,'bytes',len(data),'ID3 time marker',b'com.apple.streaming.transportStreamTimestamp' in data[:65536],flush=True)
+    except Exception as e:
+        print('Relay',name,describe(e),flush=True)
+        return h.send(502,'Media request failed')
+    mime='video/mp2t' if name[0]=='v' else 'audio/aac'
+    size=len(data)
+    rng=re.fullmatch(r'bytes=([0-9]{1,15})-([0-9]{0,15})',h.headers.get('Range',''))
+    if rng:
+        lo=int(rng[1]); hi=min(size-1,int(rng[2]) if rng[2] else size-1)
+        if lo>hi: return h.send(416,'Range unavailable')
+        return h.send(206,data[lo:hi+1],mime,'bytes %d-%d/%d'%(lo,hi,size))
+    return h.send(200,data,mime)
+
 class H(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
 
-    def send(self, code, body, ctype="text/html; charset=utf-8"):
+    def send(self, code, body, ctype="text/html; charset=utf-8",content_range=None):
         if isinstance(body, str):
             body = body.encode("utf-8")
         try:
@@ -280,16 +421,28 @@ class H(BaseHTTPRequestHandler):
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-cache")
+            if content_range: self.send_header('Content-Range',content_range)
+            if ctype in ('video/mp2t','audio/aac'): self.send_header('Accept-Ranges','bytes')
             self.end_headers()
-            self.wfile.write(body)
+            if self.command!='HEAD': self.wfile.write(body)
         except (BrokenPipeError, ConnectionResetError):
             pass
+
+    def do_HEAD(self):
+        path=urlparse(self.path).path
+        if path.startswith('/relay/'): return relay(self,path)
+        self.send(405,'GET only')
 
     def do_GET(self):
         u = urlparse(self.path)
         q = parse_qs(u.query)
+        if u.path.startswith('/relay/'): return relay(self,u.path)
+        if u.path=='/direct':
+            vid=q.get('v',[''])[0]
+            if not ID_RE.fullmatch(vid): return self.send(400,'Invalid ID')
+            return self.send(200,page(direct_page(vid)))
         if u.path == "/":
-            return self.send(200, page(form() + uploads() + """<h3>Recommendation tests</h3>
+            return self.send(200, page(form() + '<p><b>Sample benchmark</b> &nbsp; <a href="/direct?v='+BENCH+'">Direct HLS</a> &nbsp; | &nbsp; <a href="/watch?v='+BENCH+'">Classic R6</a></p>' + uploads() + """<h3>Recommendation tests</h3>
 <p>Try a feed without starting video playback.</p>
 <p><a href="/check?v=aqz-KE-bpKQ">Up next for Big Buck Bunny</a></p>
 <p><a href="/check?v=jNQXAC9IVRw">Up next for Me at the zoo</a></p>
@@ -342,7 +495,7 @@ class H(BaseHTTPRequestHandler):
                 timing = ' | '.join('%s %.2fs' % item for item in marks)
                 print(timing, flush=True)
                 record(timing)
-            stats = '<p class="m">' + timing + '</p>'
+            stats = '<p><a href="/direct?v='+vid+'">Test Direct HLS (311 + 234)</a></p>' + '<p class="m">' + timing + '</p>'
             alt, name = ('standard','R5 lookup') if verify_first else ('checked','R6 checked lookup')
             stats += '<p class="m"><a href="/watch?v=%s&amp;q=%s&amp;mode=%s">Restart with %s</a></p>' % (vid,ql,alt,name)
             links = " | ".join("<a href='/watch?v=" + vid + "&q=" + k + "'>" + k + "</a>" for k in QUALITIES)
