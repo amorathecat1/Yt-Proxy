@@ -16,6 +16,7 @@ Search and playback work without linking Google. See [the setup guide](README.tx
 - Native HLS is preferred. Compatibility mode uses FFmpeg to repackage streams without re-encoding video. Compatibility playback has one shared session.
 - Choose a quality limit under the player. Resolution comes from the player. Source frame rate and estimated bitrate come from stream metadata.
 - The original iPad Mini on iOS 9.3.5 played 1080p30 and 720p60 in testing. For smoother startup on the Mini choose 720p60. The ninth-generation iPad played 1080p60. Availability varies by video.
+- The iPad (3rd generation) running iOS 8.4.1 played videos without issues using the same setup.
 - Refresh updates the imported library on demand. Watch Later and history stay in the browser.
 
 ## Privacy and network access
