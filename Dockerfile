@@ -17,5 +17,5 @@ RUN node --version && yt-dlp --version && deno --version && python -m py_compile
 EXPOSE 8001
 CMD ["python3","-u","ytproxy.py"]
 RUN pip install --no-cache-dir google-auth-oauthlib==1.6.0
-COPY login.py ./
-RUN python -c "import login"
+COPY login.py sync.py ./
+RUN python -c "import login, sync"

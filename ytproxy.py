@@ -17,7 +17,7 @@ URL_RE = re.compile(r"(?:v=|youtu\.be/|shorts/|live/|embed/)([A-Za-z0-9_-]{11})"
 state = {"proc": None}
 lock = threading.Lock()
 
-from visual import CSS,UI,form,card,grid,shelf,watch,INFO,END,CLOSE,saved_uploads
+from visual import Path,refresh_status,CSS,UI,form,card,grid,shelf,watch,INFO,END,CLOSE,saved_uploads
 
 STAY_JS = ("<script>document.addEventListener('click',function(e){"
            "var a=e.target;while(a&&a.nodeName!=='A'){a=a.parentNode;}"
@@ -78,7 +78,7 @@ def start_stream(vid, quality, marks=None, verify_first=True, prepared=None):
     if quality not in QUALITIES:
         quality = DEFAULT_Q
     with open(LOG,'w') as out:
-        print('YT Test 8001 r10 | requested=' + quality, file=out)
+        print('YT Test 8001 r11 | requested=' + quality, file=out)
     if prepared:
         began=time.monotonic()
         error=launch(prepared)
@@ -562,7 +562,20 @@ class H(BaseHTTPRequestHandler):
         if path.startswith('/relay/'): return relay(self,path)
         self.send(405,'GET only')
 
+    def refresh(self,request):
+        flag=Path('/jobs/refresh')
+        status=refresh_status()
+        if status.get('linked') and not status.get('busy'):
+            if request: flag.touch()
+            if flag.exists(): status.update(text='Refresh queued…',busy=True)
+        return self.send(200,json.dumps(status),'application/json')
+    def do_POST(self):
+        if self.path!='/refresh' or self.headers.get('X-YT-Refresh')!='1':
+            return self.send(403,'Forbidden')
+        return self.refresh(True)
+
     def do_GET(self):
+        if self.path=='/refresh': return self.refresh(False)
         u = urlparse(self.path)
         q = parse_qs(u.query)
         if u.path.startswith('/relay/'): return relay(self,u.path)

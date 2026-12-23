@@ -1,4 +1,4 @@
-YT PROXY   /   R10   /   PORT 8001 TEST
+YT PROXY   /   R11   /   PORT 8001 TEST
 Windows 11, x64 Docker Desktop running Linux containers
 
 Your usual app stays on 8000. This copy uses a different image, container,
@@ -6,13 +6,13 @@ storage and port. Home Screen link handling is retained.
 No change to your existing shortcut is needed.
 
 1. START OR UPDATE
-Already on R9? Extract all files over the existing test folder or use a
+Already on R10? Extract all files over the existing test folder or use a
 new folder. Keep client.json private. Your imported sample lives in the
-same Docker volume. You can skip sign-in if you already imported it.
+same Docker volume. Run login.bat once after updating to enable sync.
 
 Extract the entire ZIP into its own folder, e.g. G:\ytproxy-test.
 Start Docker Desktop. Double-click start.bat and wait for the build.
-No browser opens automatically. Tap the menu at top left to see 8001 r10.
+No browser opens automatically. Tap the menu at top left to see 8001 r11.
 The command window can be closed once the test starts.
 On the Mini use Safari and the same PC address as usual but end it in
 :8001 instead of :8000. Example http://192.0.2.50:8001
@@ -24,7 +24,7 @@ sample and control test playback. No accounts or pairing on that page.
 
 2. YOUR NEW HOME SCREEN
 The existing subscription sample displays immediately. For a larger import,
-run login.bat after starting R10. Choose S for subscriptions or F to include
+run login.bat after starting R11. Choose S for subscriptions or F to include
 likes and public playlists. Open http://127.0.0.1:8765/start manually on
 that PC when prompted. Use the same Google project and client.json.
 If the import takes a while, leave the window open until it reports counts.
@@ -87,35 +87,50 @@ F. Run start.bat first. Then double-click login.bat. Confirm if comfortable
 G. Sign in only on Google's site. Choose the account/channel you use for
    YouTube. Confirm the project name and read-only permission. If unexpected
    permissions appear, cancel. Google may label your own test app unverified.
-   Once the browser reports the import count, tap Home in YT Test.
+   Once connected, open Library to check progress.
 H. Under From your subscriptions, tap Related for suggestions or a title
    to play it. If empty, check the selected account has subscriptions.
 
-WHAT THE IMPORT READS
-The PC requests read-only access. Up to 500 subscribed channel names
-and up to four recent entries from each of the first 50 channels in
-YouTube relevance order are considered. F also reads up to 100 liked
-videos and up to 20 public playlists from the first 50 owned playlists,
-with up to 100 entries per included list. Only public video metadata is
-kept. Private or unlisted playlists are excluded. An empty list is possible.
-Display fields include video ID, title, channel, date, duration and views.
+BACKGROUND UPDATES
+For an existing project go to https://console.cloud.google.com/auth/audience
+Select your project. External projects in Testing generally issue YouTube
+refresh tokens for seven days. To avoid this limit, choose Publish app,
+confirm In production, then run login.bat again. This broadens the Google
+OAuth audience beyond test users. Only approve your own project and the
+read-only YouTube permission. Google can still revoke access.
 
-No Google tokens are saved. Login replaces the previous snapshot on success.
-This is a manual import, not a live Google session. It cannot access YouTube
-watch history, Watch Later or your personalized YouTube Home. Personal
-preferences including likes and subscriptions will be visible to anyone
-with access to port 8001. Use only on a trusted LAN. Reimport to refresh
-the data. Clear the snapshot before sharing the server with others.
-To downgrade to R9 after a new import, clear the R10 snapshot first
-because R9 expects the older file format.
+The sign-in helper requests offline access. The new ytproxy-test-sync
+container runs alongside ytproxy-test. The local ytproxy-test-auth volume
+holds a refresh token, client settings and subscription cache. Treat this
+volume as private. Files there are not encrypted by this app. The player
+does not mount it. Do not expose port 8001 outside your trusted network.
+Anyone who can reach the player can see the imported library and ask for
+a refresh. The player never needs the token.
+
+The first pass checks all subscribed channels with accessible upload lists.
+Allow several minutes. Each pass uses up to 50 recent entries per channel,
+ranks candidates by publication time and shows up to 200 public videos.
+This can differ from YouTube's own feed. Every 30 minutes after completion,
+the worker revisits up to 125 channels, oldest check first. The subscription
+roster and optional extras refresh daily. Full mode includes up to 100
+public-video likes and up to 20 public playlists from the first 50 owned
+playlists, up to 100 videos each. Watch Later and History remain local.
+
+Tap Refresh in Subscriptions or Library for a full scan. Leave the page
+open for progress or return later. A five-minute cooldown applies after
+a full scan. A local budget limits this worker to at most 8500 list calls
+per rolling 24 hours. Other uses of your Google project can reduce the
+quota available. Failed refreshes keep your last successful feed.
+Run login.bat if access expires. When changing accounts sign out first
+to remove the previous feed.
 
 CLEANUP AND TROUBLESHOOTING
-clear-sample.bat clears the snapshot. Reload Home. To revoke app access
+signout.bat or clear-sample.bat disconnects and deletes imported data. Reload Home. To revoke app access
 visit https://myaccount.google.com/connections and remove YT Proxy Test.
 Delete client.json when done if you no longer want local sign-in.
-stop.bat removes only the test containers and keeps the sample.
+stop.bat stops both containers and keeps the authorization and data.
 To remove all test data, clear the sample first, stop the test, then run
-docker volume rm ytproxy-test-sample
+docker volume rm ytproxy-test-sample ytproxy-test-auth ytproxy-test-jobs
 docker image rm ytproxy-test:local
 A missing test-login container when stopping is normal.
 If the PC works and iPad fails, confirm both are on the same home network

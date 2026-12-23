@@ -1,4 +1,4 @@
 @echo off
-docker rm -f ytproxy-test-login ytproxy-test
-echo The sample is retained. Use clear-sample.bat to remove it.
+docker rm -f ytproxy-test-login ytproxy-test-sync ytproxy-test
+echo Saved data and authorization retained. Run signout.bat to delete them.
 pause
