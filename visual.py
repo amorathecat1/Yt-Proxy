@@ -129,7 +129,7 @@ def shelf(path,q):
     if path in ('/history','/later'):
         return head+'<div id="local" data-list="'+path[1:]+'"></div>'
     if path=='/':
-        body=head+'<div id="continue"></div>'
+        body=head+refresh_bar(d)+'<div id="continue"></div>'
         if items:
             body+='<h2><a class="side" href="/subs">See all &#8250;</a>Latest from subscriptions</h2>'+grid(items[:6])
         else:
