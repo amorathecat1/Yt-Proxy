@@ -39,7 +39,7 @@ def page(body):
             "<title>YT Test</title><style>" + CSS + "</style></head><body>" + body + STAY_JS + "</body></html>")
 
 def form(q=""):
-    return ("<p style='margin:0 0 8px'><a href='javascript:history.back()'>&#9664; Back</a> &nbsp; <a href='/'>Home</a> &nbsp; <a href='/'>YT Test &middot; 8001</a></p>"
+    return ("<p style='margin:0 0 8px'><a href='javascript:history.back()'>&#9664; Back</a> &nbsp; <a href='/'>Home</a> &nbsp; <a href='/'>YT Test &middot; 8001 r2</a></p>"
             "<form action='/search'><input type='text' name='q' placeholder='Search YouTube or paste a link' value='"
             + html.escape(q, quote=True) + "'> <button>Go</button></form>")
 
@@ -51,6 +51,7 @@ def stop_stream():
             p.wait(timeout=5)
         except subprocess.TimeoutExpired:
             p.kill()
+            p.wait()
     state["proc"] = None
     shutil.rmtree(HLS_DIR, ignore_errors=True)
 
@@ -70,19 +71,60 @@ def start_stream(vid, quality):
             "-hls_flags", "delete_segments",
             "-hls_segment_filename", os.path.join(HLS_DIR, "seg%d.ts"),
             os.path.join(HLS_DIR, "stream.m3u8")]
-    log = open("/tmp/ytproxy_test_ffmpeg.log", "w")
-    state["proc"] = subprocess.Popen(cmd, stdout=log, stderr=log)
-    for _ in range(90):
-        time.sleep(0.5)
-        if state["proc"].poll() is not None:
-            return "ffmpeg stopped early. See /tmp/ytproxy_test_ffmpeg.log"
+    logpath = "/tmp/ytproxy_test_ffmpeg.log"
+    with open(logpath, "w"):
+        pass
+    with open(logpath, "a") as log:
+        print("YT Test 8001 r2 | quality=%s inputs=%d" %
+              (quality if quality in QUALITIES else DEFAULT_Q, len(urls[:2])), file=log, flush=True)
+        proc = subprocess.Popen(cmd, stdout=log, stderr=log)
+    state["proc"] = proc
+    deadline = time.monotonic() + 45
+    while True:
+        status = proc.poll()
+        count = 0
+        done = False
         try:
             with open(os.path.join(HLS_DIR, "stream.m3u8")) as f:
-                if f.read().count(".ts") >= 2:
-                    return None
+                lines = f.read().splitlines()
+            segments = [line for line in lines if re.fullmatch(r"seg[0-9]+[.]ts", line)]
+            count = sum(os.path.getsize(os.path.join(HLS_DIR, name)) > 0 for name in segments)
+            done = "#EXT-X-ENDLIST" in lines
         except OSError:
             pass
-    return "Timed out starting the stream"
+        # Short clips may finish during FFmpeg's initial burst, with only one segment.
+        if status is not None:
+            if status == 0 and done and count:
+                error = None
+            else:
+                error = "FFmpeg exited with code %d. %d nonempty segments. End marker: %s." % (status,count,done)
+            break
+        if count >= 2 or (done and count):
+            error = None
+            break
+        if time.monotonic() >= deadline:
+            error = "FFmpeg timed out after 45 seconds. %d nonempty segments." % count
+            break
+        time.sleep(0.25)
+
+    summary = "Startup: %s | exit=%s segments=%d complete=%s" % (
+        "failed" if error else "ready", status if status is not None else "running", count, done)
+    print(summary, flush=True)
+    with open(logpath, "a") as log:
+        print(summary, file=log)
+    if error:
+        stop_stream()
+        with open(logpath, errors="replace") as log:
+            details = log.read().lower()
+        for marker, reason in (("403 forbidden","Source refused access (HTTP 403)."),
+                               ("404 not found","Source missing (HTTP 404)."),
+                               ("invalid data found","Input was not recognized as media."),
+                               ("no space left","Docker storage is full."),
+                               ("unrecognized option","FFmpeg option unsupported.")):
+            if marker in details:
+                return error + " " + reason
+        return error + " Check /tmp/ytproxy_test_ffmpeg.log inside ytproxy-test."
+    return None
 
 def fmt_dur(s):
     if not s:
