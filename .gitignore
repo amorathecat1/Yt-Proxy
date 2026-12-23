@@ -29,3 +29,7 @@ node_modules/
 *.mp4
 *.webm
 *.har
+.ruff_cache/
+.pytest_cache/
+*.p12
+*.pfx
