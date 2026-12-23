@@ -8,12 +8,12 @@ PORT = 8001
 HLS_DIR = "/tmp/ytproxy_test_hls"
 DEFAULT_Q = "720p60"
 QUALITIES = {
-    "720p60": "bv[height<=720][vcodec^=avc1]+ba[acodec^=mp4a]/b[height<=720][vcodec^=avc1][acodec^=mp4a]",
-    "720p30": "bv[height<=720][fps<=30][vcodec^=avc1]+ba[acodec^=mp4a]/b[height<=720][vcodec^=avc1][acodec^=mp4a]",
-    "480p": "bv[height<=480][fps<=30][vcodec^=avc1]+ba[acodec^=mp4a]/b[height<=480][vcodec^=avc1][acodec^=mp4a]",
+    "720p60": "bv[width<=1280][height<=720][fps<=60][vcodec^=avc1]+ba[acodec^=mp4a]/b[width<=1280][height<=720][fps<=60][vcodec^=avc1][acodec^=mp4a]",
+    "720p30": "bv[width<=1280][height<=720][fps<=30][vcodec^=avc1]+ba[acodec^=mp4a]/b[width<=1280][height<=720][fps<=30][vcodec^=avc1][acodec^=mp4a]",
+    "480p": "bv[width<=1280][height<=480][fps<=30][vcodec^=avc1]+ba[acodec^=mp4a]/b[width<=1280][height<=480][fps<=30][vcodec^=avc1][acodec^=mp4a]",
 }
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
-URL_RE = re.compile(r"(?:v=|youtu\.be/|shorts/)([A-Za-z0-9_-]{11})")
+URL_RE = re.compile(r"(?:v=|youtu\.be/|shorts/|live/|embed/)([A-Za-z0-9_-]{11})")
 state = {"proc": None}
 lock = threading.Lock()
 
@@ -42,7 +42,7 @@ def page(body):
             "<title>YT Test</title><style>" + CSS + "</style></head><body>" + body + STAY_JS + "</body></html>")
 
 def form(q=""):
-    return ("<p style='margin:0 0 8px'><a href='javascript:history.back()'>&#9664; Back</a> &nbsp; <a href='/'>Home</a> &nbsp; <a href='/'>YT Test &middot; 8001 r8</a></p>"
+    return ("<p style='margin:0 0 8px'><a href='javascript:history.back()'>&#9664; Back</a> &nbsp; <a href='/'>Home</a> &nbsp; <a href='/'>YT Test &middot; 8001 r9</a></p>"
             "<form action='/search'><input type='text' name='q' placeholder='Search YouTube or paste a link' value='"
             + html.escape(q, quote=True) + "'> <button>Go</button></form>")
 
@@ -82,7 +82,7 @@ def read_errors(pipe, report):
                 report.append(message)
                 record(message)
 
-def start_stream(vid, quality, marks=None, verify_first=True):
+def start_stream(vid, quality, marks=None, verify_first=True, prepared=None):
     if marks is None:
         marks = []
     began = time.monotonic()
@@ -91,7 +91,14 @@ def start_stream(vid, quality, marks=None, verify_first=True):
     if quality not in QUALITIES:
         quality = DEFAULT_Q
     with open(LOG,'w') as out:
-        print('YT Test 8001 r8 | requested=' + quality, file=out)
+        print('YT Test 8001 r9 | requested=' + quality, file=out)
+    if prepared:
+        began=time.monotonic()
+        error=launch(prepared)
+        marks.append(('FFmpeg (reused lookup)',time.monotonic()-began))
+        if not error: return None
+        record('Retrying with verified formats')
+        verify_first=True
     for retry in (False,True):
         verify = verify_first or retry
         record('Checking formats' if verify else 'Standard lookup')
@@ -334,52 +341,146 @@ def track(item, kind):
 def describe(e):
     return 'HTTP '+str(e.code) if isinstance(e,HTTPError) else type(e).__name__
 
-def direct_page(vid):
-    fallback='<p><a href="/watch?v='+vid+'">Play with R6 (FFmpeg)</a> &nbsp; <a href="/direct?v='+vid+'">Retry Direct</a></p>'
+# Short lived, memory-only cache. Store format descriptors, never media.
+cache_lock = threading.Lock()
+cache = OrderedDict()
+CAPS = {'720p60':(720,60),'720p30':(720,30),'480p':(480,30)}
+KNOWN = {'311':(1280,720,60,'avc1.640020'),'232':(1280,720,30,'avc1.4d401f'),
+         '231':(854,480,30,'avc1.4d401f'),'230':(640,360,30,'avc1.4d401e')}
+
+def forget(vid):
+    with cache_lock:
+        cache.pop(vid,None)
+
+def lookup_formats(vid, fresh):
+    with cache_lock:
+        now=time.monotonic()
+        for key in list(cache):
+            if cache[key][0]<=now: del cache[key]
+        if not fresh and vid in cache: return cache[vid][1],True
+        cache.pop(vid,None)
+    r=subprocess.run(['yt-dlp','--no-playlist','--skip-download','-J','https://www.youtube.com/watch?v='+vid],
+                     capture_output=True,timeout=60)
+    data=json.loads(r.stdout)
+    if r.returncode or data.get('is_live') or data.get('live_status')=='is_live':
+        raise ValueError('Use Classic')
+    fields=('url','format_id','protocol','vcodec','acodec','width','height','fps','tbr','abr',
+            'language_preference','http_headers','has_drm','audio_channels','format_note')
+    formats=[{k:f[k] for k in fields if k in f} for f in data['formats'] if f.get('url') and not f.get('has_drm')]
+    return formats,False
+
+def remember(vid,formats):
+    with cache_lock:
+        cache[vid]=(time.monotonic()+300,formats)
+        while len(cache)>12: cache.popitem(last=False)
+
+def itag(f):
+    match=re.search(r'/itag/([0-9]+)/',f['url'])
+    return match[1] if match else str(f.get('format_id','')).split('-')[0]
+
+def candidates(formats,quality,hls=True):
+    videos,audios=[],[]
+    height,rate=CAPS[quality]
+    for f in formats:
+        proto=f.get('protocol') or ''
+        if not (proto.startswith('m3u8') if hls else proto=='https'): continue
+        try:
+            validate_media(f['url'])
+            tag=itag(f)
+            v=(f.get('vcodec') or '').lower()
+            a=(f.get('acodec') or '').lower()
+            if v in ('none','') and (a=='mp4a.40.2' or
+                    (hls and tag in ('233','234') and a in ('','unknown','none'))):
+                if int(f.get('audio_channels') or 2)>2: continue
+                rank=(float(f['language_preference']) if f.get('language_preference') is not None else -1,
+                      'descriptive' not in str(f.get('format_note','')).lower(),tag=='234',float(f.get('abr') or f.get('tbr') or 0))
+                audios.append((rank,f))
+                continue
+            defaults=KNOWN.get(tag,(0,0,0,'')) if hls else (0,0,0,'')
+            w=int(f.get('width') or defaults[0])
+            h=int(f.get('height') or defaults[1])
+            fps=float(f.get('fps') or defaults[2])
+            v=v or defaults[3]
+            if not re.fullmatch(r'avc1[.](?:42|4d|64)[0-9a-f]{4}',v) or a not in ('','none'): continue
+            if not (0<w<=1280 and 0<h<=height and 360<=min(w,h) and 0<fps<=rate): continue
+            videos.append(((min(w,h),fps,w*h,tag=='311',float(f.get('tbr') or 0)),
+                           dict(f,width=w,height=h,fps=fps,vcodec=v)))
+        except (TypeError,ValueError,OverflowError):
+            continue
+    return tuple([f for _,f in sorted(group,key=lambda pair:pair[0],reverse=True)] for group in (videos,audios))
+
+def get_track(group,kind):
+    for f in group[:4]:
+        try:
+            return f,track(f,kind)
+        except (OSError,ValueError,EOFError) as exc:
+            print('Playlist',kind,describe(exc),flush=True)
+    raise ValueError('No compatible playlist')
+
+def quality_links(vid):
+    return ' | '.join('<a href="/watch?v=%s&amp;q=%s">%s</a>'%(vid,k,k) for k in QUALITIES)
+
+def direct_page(vid,quality,fresh,marks):
     start=time.monotonic()
-    stage='Link lookup'
+    formats=[]
+    stage='Lookup failed'
     try:
-        r=subprocess.run(['yt-dlp','--no-playlist','--skip-download','-J','https://www.youtube.com/watch?v='+vid],
-                         capture_output=True,timeout=60)
-        formats=json.loads(r.stdout)['formats']
+        formats,hit=lookup_formats(vid,fresh)
         lookup=time.monotonic()
-        def pick(key):
-            return next((i for i in formats if i.get('protocol','').startswith('m3u8') and
-                (i['format_id'].split('-')[0]==key or '/itag/'+key+'/' in i.get('url',''))),None)
-        v,a=pick('311'),pick('234')
-        if not v or not a:
-            return form()+'<p>311 + 234 unavailable in this lookup. Try R6.</p>'+fallback
-        stage='Playlist lookup'
+        marks.append(('Cached lookup' if hit else 'Lookup',lookup-start))
+        stage='No matching H.264 + AAC HLS pair'
+        videos,audios=candidates(formats,quality)
+        if not videos or not audios: return None,stage,formats
+        stage='HLS playlists unavailable'
         with ThreadPoolExecutor(max_workers=2) as pool:
-            vf=pool.submit(track,v,'v')
-            af=pool.submit(track,a,'a')
-            video,audio=vf.result(),af.result()
+            vf=pool.submit(get_track,videos,'v')
+            af=pool.submit(get_track,audios,'a')
+            v,video=vf.result()
+            a,audio=af.result()
+        marks.append(('Playlists',time.monotonic()-lookup))
         with lock: stop_stream()
         token=secrets.token_hex(12)
+        bandwidth=max(5500000,int(1500*(float(v.get('tbr') or 0)+float(a.get('tbr') or 150))))
         master=('#EXTM3U\n#EXT-X-VERSION:3\n'
                 '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Default",DEFAULT=YES,AUTOSELECT=YES,URI="a.m3u8"\n'
-                '#EXT-X-STREAM-INF:BANDWIDTH=5500000,RESOLUTION=1280x720,CODECS="avc1.640020,mp4a.40.2",AUDIO="aud"\nv.m3u8\n')
+                '#EXT-X-STREAM-INF:BANDWIDTH=%d,RESOLUTION=%dx%d,CODECS="%s,mp4a.40.2",AUDIO="aud"\nv.m3u8\n'
+                %(bandwidth,v['width'],v['height'],v['vcodec']))
         with session_lock:
-            sessions[token]={'master':master,'v':video,'a':audio}
+            sessions[token]={'master':master,'v':video,'a':audio,'id':vid}
             while len(sessions)>3: sessions.popitem(last=False)
-        now=time.monotonic()
-        summary='Direct 311 + 234 | Lookup %.2fs | Playlists %.2fs | Server total %.2fs'%(lookup-start,now-lookup,now-start)
+        if not hit: remember(vid,formats)
+        marks.append(('Server total',time.monotonic()-start))
+        summary='Direct %s + %s | %dx%d %g fps | '%(html.escape(itag(v)),html.escape(itag(a)),v['width'],v['height'],v['fps'])
+        summary+=' | '.join('%s %.2fs'%m for m in marks)
         print(summary,flush=True)
-        return form()+('<video id="direct" preload="metadata" controls playsinline webkit-playsinline src="/relay/'+token+'/master.m3u8"></video>'
-            '<div class="m">'+summary+'</div><div class="m" id="status">Tap Play. Check sound and seeking.</div>')+fallback+"""
+        classic='/classic?v='+vid+'&q='+quality
+        body=form()+('<video id="direct" preload="metadata" controls playsinline webkit-playsinline src="/relay/'+token+'/master.m3u8"></video>'
+            '<div class="m">Quality: '+quality_links(vid)+'</div>'
+            '<div class="m">'+summary+'</div><div class="m" id="status">Tap Play.</div>'
+            '<p><a href="'+html.escape(classic)+'">Classic (FFmpeg)</a> &nbsp; '
+            '<a href="/watch?v='+vid+'&amp;q='+quality+'&amp;fresh=1">Fresh lookup</a></p>')+"""
 <script>
 (function(){
- var v=document.getElementById('direct'), s=document.getElementById('status'), t=0, first='';
- function failed(){s.textContent='Player error '+(v.error?v.error.code:'')+'. Try R6.';}
+ var v=document.getElementById('direct'), s=document.getElementById('status'), t=0, first='', switching=false;
+ function failed(){
+  if(switching || (v.error && v.error.code===1))return;
+  switching=true;
+  s.textContent='Direct HLS failed. Switching to Classic...';
+  window.location.replace('%s&failed=1');
+ }
  v.addEventListener('play',function(){if(!t)t=Date.now();});
  v.addEventListener('playing',function(){
  if(!first && t)first='Play to playing '+((Date.now()-t)/1000).toFixed(2)+'s';
  s.textContent=first+' | '+v.videoWidth+' x '+v.videoHeight+' | Duration '+(isFinite(v.duration)?Math.round(v.duration)+'s':'unknown');});
  v.addEventListener('error',failed);if(v.error)failed();
 })();
-</script>"""+panel(vid)
+</script>"""%classic+panel(vid)
+        return body,None,[]
     except Exception as e:
-        return form()+'<p>'+stage+' failed ('+describe(e)+').</p>'+fallback
+        print('Direct:',stage,describe(e),flush=True)
+        forget(vid)
+        marks.append(('Direct attempt',time.monotonic()-start-sum(t for _,t in marks)))
+        return None,stage,formats
 
 def relay(h,path):
     m=re.fullmatch(r'/relay/([0-9a-f]{24})/(master[.]m3u8|[av][.]m3u8|v[0-9]{1,6}[.]ts|a[0-9]{1,6}[.]aac)',path)
@@ -398,6 +499,7 @@ def relay(h,path):
         if n==0:
             print('First',name,'bytes',len(data),'ID3 time marker',b'com.apple.streaming.transportStreamTimestamp' in data[:65536],flush=True)
     except Exception as e:
+        forget(session['id'])
         print('Relay',name,describe(e),flush=True)
         return h.send(502,'Media request failed')
     mime='video/mp2t' if name[0]=='v' else 'audio/aac'
@@ -464,13 +566,13 @@ def make_mix():
             counts[channel]=counts.get(channel,0)+1
             rows.append('<div class="r"><a href="/direct?v=%s"><img src="/thumb?v=%s">%s</a>'
                         '<div class="m">%s &nbsp; %s</div><div class="m">Related to %s</div>'
-                        '<p><a href="/check?v=%s">Related</a> &nbsp; <a href="/watch?v=%s">Classic R6</a></p></div>' %
+                        '<p><a href="/check?v=%s">Related</a> &nbsp; <a href="/classic?v=%s">Classic</a></p></div>' %
                         (vid,vid,esc(x['title']),esc(x.get('by')),esc(x.get('duration')),esc(seed.get('title')),vid,vid))
             if len(rows)>=15: return ''.join(rows)
     return ''.join(rows) or '<p>No suggestions came back. Try another mix or open Home.</p>'
 
 MIX_PAGE="""<h3>For You</h3>
-<p class="m">YT Proxy mixes signed-out Up Next results from your imported subscriptions. Tap a title for Direct HLS.</p>
+<p class="m">YT Proxy mixes signed-out Up Next results from your imported subscriptions. Tap a title for automatic playback.</p>
 <p><a href="/mix">Shuffle</a></p>
 <div id="mix">Finding related videos...</div>
 <script>
@@ -510,14 +612,10 @@ class H(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         q = parse_qs(u.query)
         if u.path.startswith('/relay/'): return relay(self,u.path)
-        if u.path=='/direct':
-            vid=q.get('v',[''])[0]
-            if not ID_RE.fullmatch(vid): return self.send(400,'Invalid ID')
-            return self.send(200,page(direct_page(vid)))
         if u.path=='/mix': return self.send(200,page(form()+MIX_PAGE))
         if u.path=='/mix-items': return self.send(200,make_mix())
         if u.path == "/":
-            return self.send(200, page(form() + '<p><a href="/mix"><b>For You</b> &nbsp; Mix recommendations from your subscriptions</a></p><p><b>Sample benchmark</b> &nbsp; <a href="/direct?v='+BENCH+'">Direct HLS</a> &nbsp; | &nbsp; <a href="/watch?v='+BENCH+'">Classic R6</a></p>' + uploads() + """<h3>Recommendation tests</h3>
+            return self.send(200, page(form() + '<p><a href="/mix"><b>For You</b> &nbsp; Mix recommendations from your subscriptions</a></p><p><b>Sample benchmark</b> &nbsp; <a href="/direct?v='+BENCH+'">Direct HLS</a> &nbsp; | &nbsp; <a href="/classic?v='+BENCH+'">Classic</a></p>' + uploads() + """<h3>Recommendation tests</h3>
 <p>Try a feed without starting video playback.</p>
 <p><a href="/check?v=aqz-KE-bpKQ">Up next for Big Buck Bunny</a></p>
 <p><a href="/check?v=jNQXAC9IVRw">Up next for Me at the zoo</a></p>
@@ -550,7 +648,7 @@ class H(BaseHTTPRequestHandler):
                          "<a href='/watch?v=" + vid + "'>" + title + "</a>"
                          "<div class='m'>" + who + " &middot; " + fmt_dur(v.get("duration")) + "</div></div>")
             return self.send(200, page(form(term) + (rows or "<p>No results.</p>")))
-        if u.path == "/watch":
+        if u.path in ("/watch","/direct","/classic"):
             vid = q.get("v", [""])[0]
             ql = q.get("q", [DEFAULT_Q])[0]
             if not ID_RE.fullmatch(vid):
@@ -560,20 +658,33 @@ class H(BaseHTTPRequestHandler):
             verify_first = q.get('mode',['checked'])[0] != 'standard'
             print("Watching:", vid, ql)
             arrival = time.monotonic()
+            marks=[]
+            reason='Player error' if 'failed' in q else ''
+            prepared=None
+            if u.path!='/classic':
+                body,reason,formats=direct_page(vid,ql,'fresh' in q,marks)
+                if body: return self.send(200,page(body))
+                videos,audios=candidates(formats,ql,hls=False)
+                if videos and audios: prepared=[videos[0],audios[0]]
+            elif reason:
+                forget(vid)
+            queued=time.monotonic()
             with lock:
-                marks = [('Queue',time.monotonic()-arrival)]
+                marks.append(('Queue',time.monotonic()-queued))
                 try:
-                    err = start_stream(vid, ql, marks, verify_first)
+                    err = start_stream(vid, ql, marks, verify_first,prepared)
                 except (subprocess.TimeoutExpired, OSError):
                     err = 'Stream startup failed or timed out.' 
                 marks.append(('Server total',time.monotonic()-arrival))
                 timing = ' | '.join('%s %.2fs' % item for item in marks)
                 print(timing, flush=True)
                 record(timing)
-            stats = '<p><a href="/direct?v='+vid+'">Test Direct HLS (311 + 234)</a></p>' + '<p class="m">' + timing + '</p>'
+            label='Classic (FFmpeg)' + (' &mdash; '+reason if reason else '')
+            stats='<p class="m">'+label+' | '+timing+'</p>'
+            stats+='<p><a href="/watch?v='+vid+'&amp;q='+ql+'&amp;fresh=1">Retry Direct HLS</a></p>'
             alt, name = ('standard','R5 lookup') if verify_first else ('checked','R6 checked lookup')
-            stats += '<p class="m"><a href="/watch?v=%s&amp;q=%s&amp;mode=%s">Restart with %s</a></p>' % (vid,ql,alt,name)
-            links = " | ".join("<a href='/watch?v=" + vid + "&q=" + k + "'>" + k + "</a>" for k in QUALITIES)
+            stats += '<p class="m"><a href="/classic?v=%s&amp;q=%s&amp;mode=%s">Restart with %s</a></p>' % (vid,ql,alt,name)
+            links = quality_links(vid)
             if err:
                 return self.send(500, page(form() + "<p>" + html.escape(err) + "</p><p>Try another quality: "+links+"</p>"+stats+panel(vid)))
             body = (form() + "<video controls playsinline webkit-playsinline src='/hls/stream.m3u8'></video>"

@@ -1,14 +1,18 @@
-YT PROXY   /   PORT 8001 TEST
+YT PROXY   /   R9   /   PORT 8001 TEST
 Windows 11, x64 Docker Desktop running Linux containers
 
 Your usual app stays on 8000. This copy uses a different image, container,
 storage and port. It keeps the old layout and Home Screen link handling.
 No change to your existing shortcut is needed.
 
-1. START
+1. START OR UPDATE
+Already on R8? Extract all files over the existing test folder or use a
+new folder. Keep client.json private. Your imported sample lives in the
+same Docker volume. You can skip sign-in if you already imported it.
+
 Extract the entire ZIP into its own folder, e.g. G:\ytproxy-test.
 Start Docker Desktop. Double-click start.bat and wait for the build.
-The PC should open http://127.0.0.1:8001/ in your browser.
+No browser opens automatically. Look for 8001 r9 after reloading Home.
 The command window can be closed once the test starts.
 On the Mini use Safari and the same PC address as usual but end it in
 :8001 instead of :8000. Example http://192.0.2.50:8001
@@ -18,14 +22,32 @@ Use only on a trusted private home network. Do not forward ports.
 The test page is plain HTTP. Anyone who can reach 8001 can see the
 sample and control test playback. No accounts or pairing on that page.
 
-2. CHECK RECOMMENDATIONS
+2. TEST PLAYBACK
+Search, pasted links, subscriptions, For You and Up Next all try Direct HLS.
+The default prefers 720p60, then 720p30 and lower compatible HLS streams
+down through 360p. Quality buttons set ceilings. The status line shows the
+actual selected source. Direct uses H.264 video and separate AAC audio.
+The proxy relays those segments without FFmpeg. It remembers successful
+lookups in RAM for five minutes (up to 12 videos). Fresh lookup skips it.
+
+If Direct cannot start, Classic uses FFmpeg to repackage compatible streams.
+A reported player error switches to Classic once. Tap Play again if needed.
+If Safari stalls silently, tap Classic manually. Switching to Classic can
+restart the video. Its seek range may be shorter. Live streams use Classic.
+The service cannot guarantee playback of every video.
+
+Try the Sample benchmark and then reopen it to check Cached lookup.
+Try https://youtu.be/jNQXAC9IVRw for a 30 fps test. Look below the player
+for Direct plus format numbers or Classic plus the fallback reason.
+
+CHECK RECOMMENDATIONS
 Tap Up next for Big Buck Bunny. Then Home and Me at the zoo.
 Look for a count and different videos. Neither check starts playback.
 Check signed-out Home separately. Zero results here is possible.
 Search or paste a video URL to play. Scroll below Quality for Up next.
 Tap a suggestion to play it. One test video plays at a time.
 These are anonymous YouTube suggestions, even after the sign-in test.
-The helper requests metadata only. Streaming still uses yt-dlp + FFmpeg.
+For You mixes suggestions from three random imported uploads when available.
 The service can change or block requests. No made-up fallback results.
 
 3. GOOGLE SIGN-IN TEST (optional, only on the Windows PC)
@@ -52,7 +74,7 @@ E. Clients > Create client > Desktop app. Name it YT Proxy PC.
 F. Run start.bat first. Then double-click login.bat. Confirm if comfortable
    sharing the sample on your home network. Keep that window open until
    finished. A temporary helper listens on this PC's loopback port 8765.
-   If the browser opens too early, wait for the console message then visit
+   Wait for the console message. Manually open the following link
    http://127.0.0.1:8765/start on that same PC. You have five minutes.
 G. Sign in only on Google's site. Choose the account/channel you use for
    YouTube. Confirm the project name and read-only permission. If unexpected
