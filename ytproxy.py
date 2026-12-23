@@ -22,7 +22,10 @@ CSS = ("body{background:#111;color:#eee;font-family:Helvetica,sans-serif;margin:
        "input[type=text]{width:70%;font-size:18px;padding:8px}button{font-size:18px;padding:8px 12px}"
        ".r{overflow:hidden;margin:10px 0;border-bottom:1px solid #333;padding-bottom:10px}"
        ".r img{float:left;width:160px;margin-right:10px}.m{color:#999;font-size:13px}"
-       "video{width:100%;background:#000}")
+       "video{display:block;width:100%;height:auto;max-height:76vh;"
+       "max-height:calc(100vh - 160px);object-fit:contain;background:#000}"
+       "video:-webkit-full-screen{max-height:none;height:100%}"
+       "video:fullscreen{max-height:none;height:100%}")
 
 STAY_JS = ("<script>document.addEventListener('click',function(e){"
            "var a=e.target;while(a&&a.nodeName!=='A'){a=a.parentNode;}"
@@ -39,7 +42,7 @@ def page(body):
             "<title>YT Test</title><style>" + CSS + "</style></head><body>" + body + STAY_JS + "</body></html>")
 
 def form(q=""):
-    return ("<p style='margin:0 0 8px'><a href='javascript:history.back()'>&#9664; Back</a> &nbsp; <a href='/'>Home</a> &nbsp; <a href='/'>YT Test &middot; 8001 r2</a></p>"
+    return ("<p style='margin:0 0 8px'><a href='javascript:history.back()'>&#9664; Back</a> &nbsp; <a href='/'>Home</a> &nbsp; <a href='/'>YT Test &middot; 8001 r3</a></p>"
             "<form action='/search'><input type='text' name='q' placeholder='Search YouTube or paste a link' value='"
             + html.escape(q, quote=True) + "'> <button>Go</button></form>")
 
@@ -75,7 +78,7 @@ def start_stream(vid, quality):
     with open(logpath, "w"):
         pass
     with open(logpath, "a") as log:
-        print("YT Test 8001 r2 | quality=%s inputs=%d" %
+        print("YT Test 8001 r3 | quality=%s inputs=%d" %
               (quality if quality in QUALITIES else DEFAULT_Q, len(urls[:2])), file=log, flush=True)
         proc = subprocess.Popen(cmd, stdout=log, stderr=log)
     state["proc"] = proc
