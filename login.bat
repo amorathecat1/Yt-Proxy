@@ -5,10 +5,14 @@ if not exist "client.json" (
  pause
  exit /b 1
 )
-echo The test will publish up to eight public video titles and channel names
-echo from your subscriptions to anyone able to reach port 8001 on your network.
-echo No passwords or Google tokens will be saved by the helper.
-choice /m "Continue on your trusted home network"
-if errorlevel 2 exit /b
-docker run --rm --name ytproxy-test-login -p 127.0.0.1:8765:8765 --mount "type=bind,source=%cd%\client.json,target=/client.json,readonly" -v ytproxy-test-sample:/sample ytproxy-test:local python -u login.py
+echo Anyone who can reach port 8001 can browse imported data on your LAN.
+echo Your choice replaces the previous snapshot. Tokens are not saved.
+echo S = subscribed channel names and public uploads.
+echo F = also include your public-video likes and public playlists.
+echo C = cancel and keep existing data.
+choice /c SFC /m "Select the data to share"
+if errorlevel 3 exit /b
+if errorlevel 2 (set "LIBRARY_MODE=full") else (set "LIBRARY_MODE=subs")
+echo Open the address printed by the helper manually on this PC.
+docker run -e LIBRARY_MODE --rm --name ytproxy-test-login -p 127.0.0.1:8765:8765 --mount "type=bind,source=%cd%\client.json,target=/client.json,readonly" -v ytproxy-test-sample:/sample ytproxy-test:local python -u login.py
 pause

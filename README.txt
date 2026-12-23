@@ -1,18 +1,18 @@
-YT PROXY   /   R9   /   PORT 8001 TEST
+YT PROXY   /   R10   /   PORT 8001 TEST
 Windows 11, x64 Docker Desktop running Linux containers
 
 Your usual app stays on 8000. This copy uses a different image, container,
-storage and port. It keeps the old layout and Home Screen link handling.
+storage and port. Home Screen link handling is retained.
 No change to your existing shortcut is needed.
 
 1. START OR UPDATE
-Already on R8? Extract all files over the existing test folder or use a
+Already on R9? Extract all files over the existing test folder or use a
 new folder. Keep client.json private. Your imported sample lives in the
 same Docker volume. You can skip sign-in if you already imported it.
 
 Extract the entire ZIP into its own folder, e.g. G:\ytproxy-test.
 Start Docker Desktop. Double-click start.bat and wait for the build.
-No browser opens automatically. Look for 8001 r9 after reloading Home.
+No browser opens automatically. Tap the menu at top left to see 8001 r10.
 The command window can be closed once the test starts.
 On the Mini use Safari and the same PC address as usual but end it in
 :8001 instead of :8000. Example http://192.0.2.50:8001
@@ -22,7 +22,25 @@ Use only on a trusted private home network. Do not forward ports.
 The test page is plain HTTP. Anyone who can reach 8001 can see the
 sample and control test playback. No accounts or pairing on that page.
 
-2. TEST PLAYBACK
+2. YOUR NEW HOME SCREEN
+The existing subscription sample displays immediately. For a larger import,
+run login.bat after starting R10. Choose S for subscriptions or F to include
+likes and public playlists. Open http://127.0.0.1:8765/start manually on
+that PC when prompted. Use the same Google project and client.json.
+If the import takes a while, leave the window open until it reports counts.
+Refresh Home on the iPad after it finishes.
+
+Library shows the last import time and lists. For You mixes related results
+based on your subscription uploads. Up next appears beside the player in
+landscape, below it in portrait. Use the menu for playback tests.
+History and Watch Later are local to this browser and address. Safari and a
+Home Screen shortcut may have separate storage. Tap + Watch Later on the
+player to save a video. Tap Saved to undo. Each local list holds 100 items.
+A Direct video watched for 5 seconds with over 8 seconds left can resume
+when reopened. Classic uses a sliding window and cannot reliably resume.
+To delete local lists open History or Watch Later and choose Clear list.
+
+TEST PLAYBACK
 Search, pasted links, subscriptions, For You and Up Next all try Direct HLS.
 The default prefers 720p60, then 720p30 and lower compatible HLS streams
 down through 360p. Quality buttons set ceilings. The status line shows the
@@ -39,16 +57,6 @@ The service cannot guarantee playback of every video.
 Try the Sample benchmark and then reopen it to check Cached lookup.
 Try https://youtu.be/jNQXAC9IVRw for a 30 fps test. Look below the player
 for Direct plus format numbers or Classic plus the fallback reason.
-
-CHECK RECOMMENDATIONS
-Tap Up next for Big Buck Bunny. Then Home and Me at the zoo.
-Look for a count and different videos. Neither check starts playback.
-Check signed-out Home separately. Zero results here is possible.
-Search or paste a video URL to play. Scroll below Quality for Up next.
-Tap a suggestion to play it. One test video plays at a time.
-These are anonymous YouTube suggestions, even after the sign-in test.
-For You mixes suggestions from three random imported uploads when available.
-The service can change or block requests. No made-up fallback results.
 
 3. GOOGLE SIGN-IN TEST (optional, only on the Windows PC)
 No API key needed. This uses your own Google Desktop OAuth client.
@@ -83,16 +91,23 @@ G. Sign in only on Google's site. Choose the account/channel you use for
 H. Under From your subscriptions, tap Related for suggestions or a title
    to play it. If empty, check the selected account has subscriptions.
 
-HOW THE TEST USES YOUR ACCOUNT
-The helper reads up to 50 subscriptions, samples up to eight channels,
-and looks at up to four recent uploads per channel for one public video.
-It saves just public video IDs, dates, titles and channel names in a
-Docker volume. These choices can reveal your interests. It does not save
-subscription lists, passwords or account tokens. The player only mounts
-the sample read-only. Your browser may stay signed into Google.
-This is a snapshot. Run login.bat again to refresh it. It does not sync
-watch history or fetch your personalized YouTube Home. No Google credentials
-are shared with YouTube.js, yt-dlp or the iPad.
+WHAT THE IMPORT READS
+The PC requests read-only access. Up to 500 subscribed channel names
+and up to four recent entries from each of the first 50 channels in
+YouTube relevance order are considered. F also reads up to 100 liked
+videos and up to 20 public playlists from the first 50 owned playlists,
+with up to 100 entries per included list. Only public video metadata is
+kept. Private or unlisted playlists are excluded. An empty list is possible.
+Display fields include video ID, title, channel, date, duration and views.
+
+No Google tokens are saved. Login replaces the previous snapshot on success.
+This is a manual import, not a live Google session. It cannot access YouTube
+watch history, Watch Later or your personalized YouTube Home. Personal
+preferences including likes and subscriptions will be visible to anyone
+with access to port 8001. Use only on a trusted LAN. Reimport to refresh
+the data. Clear the snapshot before sharing the server with others.
+To downgrade to R9 after a new import, clear the R10 snapshot first
+because R9 expects the older file format.
 
 CLEANUP AND TROUBLESHOOTING
 clear-sample.bat clears the snapshot. Reload Home. To revoke app access

@@ -17,15 +17,7 @@ URL_RE = re.compile(r"(?:v=|youtu\.be/|shorts/|live/|embed/)([A-Za-z0-9_-]{11})"
 state = {"proc": None}
 lock = threading.Lock()
 
-CSS = ("body{background:#111;color:#eee;font-family:Helvetica,sans-serif;margin:0;padding:10px}"
-       "a{color:#6cf;text-decoration:none}"
-       "input[type=text]{width:70%;font-size:18px;padding:8px}button{font-size:18px;padding:8px 12px}"
-       ".r{overflow:hidden;margin:10px 0;border-bottom:1px solid #333;padding-bottom:10px}"
-       ".r img{float:left;width:160px;margin-right:10px}.m{color:#999;font-size:13px}"
-       "video{display:block;width:100%;height:auto;max-height:76vh;"
-       "max-height:calc(100vh - 160px);object-fit:contain;background:#000}"
-       "video:-webkit-full-screen{max-height:none;height:100%}"
-       "video:fullscreen{max-height:none;height:100%}")
+from visual import CSS,UI,form,card,grid,shelf,watch,INFO,END,CLOSE,saved_uploads
 
 STAY_JS = ("<script>document.addEventListener('click',function(e){"
            "var a=e.target;while(a&&a.nodeName!=='A'){a=a.parentNode;}"
@@ -37,14 +29,9 @@ def page(body):
             "<meta name='viewport' content='width=device-width,initial-scale=1,user-scalable=no'>"
             "<meta name='apple-mobile-web-app-capable' content='yes'>"
             "<meta name='apple-mobile-web-app-status-bar-style' content='black'>"
-            "<meta name='apple-mobile-web-app-title' content='YT Test'>"
+            "<meta name='apple-mobile-web-app-title' content='YT Proxy'>"
             "<link rel='apple-touch-icon' href='/icon.png'>"
-            "<title>YT Test</title><style>" + CSS + "</style></head><body>" + body + STAY_JS + "</body></html>")
-
-def form(q=""):
-    return ("<p style='margin:0 0 8px'><a href='javascript:history.back()'>&#9664; Back</a> &nbsp; <a href='/'>Home</a> &nbsp; <a href='/'>YT Test &middot; 8001 r9</a></p>"
-            "<form action='/search'><input type='text' name='q' placeholder='Search YouTube or paste a link' value='"
-            + html.escape(q, quote=True) + "'> <button>Go</button></form>")
+            "<title>YT Proxy</title><style>" + CSS + "</style></head><body>" + body + UI + STAY_JS + "</body></html>")
 
 def stop_stream():
     p = state["proc"]
@@ -91,7 +78,7 @@ def start_stream(vid, quality, marks=None, verify_first=True, prepared=None):
     if quality not in QUALITIES:
         quality = DEFAULT_Q
     with open(LOG,'w') as out:
-        print('YT Test 8001 r9 | requested=' + quality, file=out)
+        print('YT Test 8001 r10 | requested=' + quality, file=out)
     if prepared:
         began=time.monotonic()
         error=launch(prepared)
@@ -230,37 +217,13 @@ def feed_html(key):
         items = json.loads(r.stdout.strip().splitlines()[-1])['items']
         if not items:
             return '0 videos returned. YouTube may leave a signed-out feed empty.'
-        rows = ['<p class="m">%d unique videos returned by YouTube (signed out)</p>' % len(items)]
-        for item in items:
-            vid = item['id']
-            if not ID_RE.fullmatch(vid):
-                continue
-            rows.append('<div class="r"><a href="/watch?v=%s"><img src="/thumb?v=%s">%s</a>'
-                        '<div class="m">%s &nbsp; %s</div></div>' %
-                        (vid, vid, html.escape(item['title']),html.escape(item['by']),html.escape(item['duration'])))
-        return ''.join(rows)
+        return grid(items[:21])
     except subprocess.TimeoutExpired:
         return 'Request timed out after 25 seconds. Reload to retry.'
     except (OSError, ValueError, TypeError, IndexError, KeyError):
         return 'Cannot read the response from the YouTube.js helper.'
     finally:
         feed_slots.release()
-
-def uploads():
-    try:
-        with open('/sample/uploads.json') as src:
-            items=json.load(src)
-    except (OSError, ValueError):
-        return ''
-    out=['<h3>From your subscriptions</h3><p class="m">Sample from your last import. Tap Related to check suggestions without playing.</p>']
-    if not items: out.append('<p>No public uploads in the sample.</p>')
-    for item in items:
-        vid=item['id']
-        if ID_RE.fullmatch(vid):
-            out.append('<div class="r"><a href="/watch?v=%s"><img src="/thumb?v=%s">%s</a>'
-                       '<div class="m">%s</div><p><a href="/check?v=%s">Related</a></p></div>' %
-                       (vid,vid,html.escape(item['title']),html.escape(item['by']),vid))
-    return ''.join(out)
 
 def panel(key):
     return """<h3>%s</h3><div id="feed">Checking YouTube...</div>
@@ -367,6 +330,8 @@ def lookup_formats(vid, fresh):
     fields=('url','format_id','protocol','vcodec','acodec','width','height','fps','tbr','abr',
             'language_preference','http_headers','has_drm','audio_channels','format_note')
     formats=[{k:f[k] for k in fields if k in f} for f in data['formats'] if f.get('url') and not f.get('has_drm')]
+    if formats:
+        formats[0]['display']=(data.get('title',''),data.get('channel') or data.get('uploader',''))
     return formats,False
 
 def remember(vid,formats):
@@ -417,8 +382,8 @@ def get_track(group,kind):
             print('Playlist',kind,describe(exc),flush=True)
     raise ValueError('No compatible playlist')
 
-def quality_links(vid):
-    return ' | '.join('<a href="/watch?v=%s&amp;q=%s">%s</a>'%(vid,k,k) for k in QUALITIES)
+def quality_links(vid,selected=DEFAULT_Q):
+    return ''.join('<a class="btn %s" href="/watch?v=%s&amp;q=%s">%s</a>'%('selected' if k==selected else '',vid,k,k) for k in QUALITIES)
 
 def direct_page(vid,quality,fresh,marks):
     start=time.monotonic()
@@ -454,8 +419,8 @@ def direct_page(vid,quality,fresh,marks):
         summary+=' | '.join('%s %.2fs'%m for m in marks)
         print(summary,flush=True)
         classic='/classic?v='+vid+'&q='+quality
-        body=form()+('<video id="direct" preload="metadata" controls playsinline webkit-playsinline src="/relay/'+token+'/master.m3u8"></video>'
-            '<div class="m">Quality: '+quality_links(vid)+'</div>'
+        body=watch(vid,*formats[0].get('display',('','')))+('<video id="direct" preload="metadata" controls playsinline webkit-playsinline src="/relay/'+token+'/master.m3u8"></video>'+INFO+
+            '<div class="quality">Quality '+quality_links(vid,quality)+'</div>'
             '<div class="m">'+summary+'</div><div class="m" id="status">Tap Play.</div>'
             '<p><a href="'+html.escape(classic)+'">Classic (FFmpeg)</a> &nbsp; '
             '<a href="/watch?v='+vid+'&amp;q='+quality+'&amp;fresh=1">Fresh lookup</a></p>')+"""
@@ -474,7 +439,7 @@ def direct_page(vid,quality,fresh,marks):
  s.textContent=first+' | '+v.videoWidth+' x '+v.videoHeight+' | Duration '+(isFinite(v.duration)?Math.round(v.duration)+'s':'unknown');});
  v.addEventListener('error',failed);if(v.error)failed();
 })();
-</script>"""%classic+panel(vid)
+</script>"""%classic+END+panel(vid)+CLOSE
         return body,None,[]
     except Exception as e:
         print('Direct:',stage,describe(e),flush=True)
@@ -515,14 +480,6 @@ import random
 mix_lock = threading.Lock()
 mix_cache = {}
 
-def saved_uploads():
-    try:
-        with open('/sample/uploads.json') as src:
-            rows=json.load(src)
-        return [x for x in rows if isinstance(x,dict) and ID_RE.fullmatch(str(x.get('id','')))][:8]
-    except (OSError, ValueError, TypeError):
-        return []
-
 def suggestions(key):
     with mix_lock:
         stamp,items=mix_cache.get(key,(0,[]))
@@ -547,6 +504,7 @@ def suggestions(key):
 def make_mix():
     seeds=saved_uploads()
     if not seeds: return '<p>No subscription sample found. Import subscriptions first.</p>'
+    seeds=seeds[:24]
     seen={s['id'] for s in seeds}
     random.shuffle(seeds)
     seeds=seeds[:3]
@@ -564,22 +522,18 @@ def make_mix():
             if vid in seen or (channel and counts.get(channel,0)>=2): continue
             seen.add(vid)
             counts[channel]=counts.get(channel,0)+1
-            rows.append('<div class="r"><a href="/direct?v=%s"><img src="/thumb?v=%s">%s</a>'
-                        '<div class="m">%s &nbsp; %s</div><div class="m">Related to %s</div>'
-                        '<p><a href="/check?v=%s">Related</a> &nbsp; <a href="/classic?v=%s">Classic</a></p></div>' %
-                        (vid,vid,esc(x['title']),esc(x.get('by')),esc(x.get('duration')),esc(seed.get('title')),vid,vid))
+            rows.append(card(x,True,seed.get('title'),True))
             if len(rows)>=15: return ''.join(rows)
     return ''.join(rows) or '<p>No suggestions came back. Try another mix or open Home.</p>'
 
-MIX_PAGE="""<h3>For You</h3>
-<p class="m">YT Proxy mixes signed-out Up Next results from your imported subscriptions. Tap a title for automatic playback.</p>
-<p><a href="/mix">Shuffle</a></p>
-<div id="mix">Finding related videos...</div>
+MIX_PAGE="""<h2><a class="side" href="/mix">Shuffle &#8635;</a>For You</h2>
+<p class="m">Suggestions based on your imported subscriptions</p>
+<div class="grid" id="mix"><p class="m">Finding related videos...</p></div>
 <script>
 (function(){
  var req=new XMLHttpRequest(), box=document.getElementById('mix');
  req.open('GET','/mix-items?t='+Date.now(),true);
- req.onreadystatechange=function(){if(req.readyState===4)box.innerHTML=req.status===200?req.responseText:'Try Shuffle again.';};
+ req.onreadystatechange=function(){if(req.readyState===4)box.innerHTML=req.status===200?req.responseText:'<p>Try Shuffle again.</p>';};
  req.send();
 })();
 </script>"""
@@ -612,10 +566,12 @@ class H(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         q = parse_qs(u.query)
         if u.path.startswith('/relay/'): return relay(self,u.path)
-        if u.path=='/mix': return self.send(200,page(form()+MIX_PAGE))
+        if u.path=='/mix': return self.send(200,page(form(active='/mix')+MIX_PAGE))
         if u.path=='/mix-items': return self.send(200,make_mix())
-        if u.path == "/":
-            return self.send(200, page(form() + '<p><a href="/mix"><b>For You</b> &nbsp; Mix recommendations from your subscriptions</a></p><p><b>Sample benchmark</b> &nbsp; <a href="/direct?v='+BENCH+'">Direct HLS</a> &nbsp; | &nbsp; <a href="/classic?v='+BENCH+'">Classic</a></p>' + uploads() + """<h3>Recommendation tests</h3>
+        if u.path in ('/','/subs','/library','/likes','/history','/later','/playlists','/playlist','/channels'):
+            return self.send(200,page(shelf(u.path,q)))
+        if u.path == '/tests':
+            return self.send(200,page(form()+'<h2>Playback tests</h2><p>Sample benchmark</p><a class="btn" href="/direct?v='+BENCH+'">Direct HLS</a> <a class="btn" href="/classic?v='+BENCH+'">Classic</a>'+"""<h3>Recommendation tests</h3>
 <p>Try a feed without starting video playback.</p>
 <p><a href="/check?v=aqz-KE-bpKQ">Up next for Big Buck Bunny</a></p>
 <p><a href="/check?v=jNQXAC9IVRw">Up next for Me at the zoo</a></p>
@@ -642,12 +598,8 @@ class H(BaseHTTPRequestHandler):
                 vid = v.get("id", "")
                 if not ID_RE.match(vid):
                     continue
-                title = html.escape(v.get("title") or "")
-                who = html.escape(v.get("channel") or v.get("uploader") or "")
-                rows += ("<div class='r'><a href='/watch?v=" + vid + "'><img src='/thumb?v=" + vid + "'></a>"
-                         "<a href='/watch?v=" + vid + "'>" + title + "</a>"
-                         "<div class='m'>" + who + " &middot; " + fmt_dur(v.get("duration")) + "</div></div>")
-            return self.send(200, page(form(term) + (rows or "<p>No results.</p>")))
+                rows += card(dict(id=vid,title=v.get('title'),by=v.get('channel') or v.get('uploader'),duration=fmt_dur(v.get("duration"))))
+            return self.send(200,page(form(term)+'<h2>Search results</h2>'+('<div class="grid">'+rows+'</div>' if rows else '<p>No results.</p>')))
         if u.path in ("/watch","/direct","/classic"):
             vid = q.get("v", [""])[0]
             ql = q.get("q", [DEFAULT_Q])[0]
@@ -661,6 +613,7 @@ class H(BaseHTTPRequestHandler):
             marks=[]
             reason='Player error' if 'failed' in q else ''
             prepared=None
+            formats=[]
             if u.path!='/classic':
                 body,reason,formats=direct_page(vid,ql,'fresh' in q,marks)
                 if body: return self.send(200,page(body))
@@ -684,12 +637,12 @@ class H(BaseHTTPRequestHandler):
             stats+='<p><a href="/watch?v='+vid+'&amp;q='+ql+'&amp;fresh=1">Retry Direct HLS</a></p>'
             alt, name = ('standard','R5 lookup') if verify_first else ('checked','R6 checked lookup')
             stats += '<p class="m"><a href="/classic?v=%s&amp;q=%s&amp;mode=%s">Restart with %s</a></p>' % (vid,ql,alt,name)
-            links = quality_links(vid)
+            links = quality_links(vid,ql)
             if err:
                 return self.send(500, page(form() + "<p>" + html.escape(err) + "</p><p>Try another quality: "+links+"</p>"+stats+panel(vid)))
-            body = (form() + "<video controls playsinline webkit-playsinline src='/hls/stream.m3u8'></video>"
-                    "<p class='m'>Quality: " + links + "</p>")
-            return self.send(200, page(body + stats + panel(vid)))
+            body = (watch(vid,*(formats[0].get('display',('','')) if formats else ('',''))) + "<video controls playsinline webkit-playsinline src='/hls/stream.m3u8'></video>"+INFO+
+                    "<p class='quality'>Quality " + links + "</p>")
+            return self.send(200, page(body + stats + END + panel(vid)+CLOSE))
         if u.path in ("/icon.png", "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png"):
             return self.send(200, ICON, "image/png")
         if u.path == "/thumb":

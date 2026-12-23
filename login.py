@@ -19,26 +19,67 @@ def google_flow(path):
     return InstalledAppFlow.from_client_config({'installed':config}, SCOPES,
         redirect_uri='http://'+HOST+'/',autogenerate_code_verifier=True)
 
-def fetch_sample(api):
-    subs=api('subscriptions',part='snippet',mine='true',maxResults=50,order='relevance')
-    ids=[i['snippet']['resourceId']['channelId'] for i in subs]
-    if not ids: return []
-    channels=api('channels',part='contentDetails',id=','.join(random.sample(ids,min(8,len(ids)))),maxResults=50)
-    results={}
-    for ch in channels:
-        playlist=ch['contentDetails']['relatedPlaylists']['uploads']
+def snapshot(api,extended):
+    def pages(method,limit,**params):
+        token=None
+        for n in range(limit):
+            result=api(method,maxResults=50,**params,**({'pageToken':token} if token else {}))
+            yield from result.get('items',[])
+            token=result.get('nextPageToken')
+            if not token: break
+    subs={}
+    for item in pages('subscriptions',10,part='snippet',mine='true',order='relevance'):
+        sn=item['snippet']
+        subs[sn['resourceId']['channelId']]=sn.get('title','')
+    uploads=[]
+    lists=[]
+    likes=[]
+    videos={}
+    def collect(pid,maxpages,limit):
+        out=[]
         try:
-            items=api('playlistItems',part='snippet,status',playlistId=playlist,maxResults=4)
+            for i in pages('playlistItems',maxpages,part='contentDetails,status',playlistId=pid):
+                v=i.get('contentDetails',{}).get('videoId','')
+                if re.fullmatch('[a-zA-Z0-9_-]{11}',v) and v not in out:
+                    out.append(v)
+                    if len(out)>=limit: break
         except requests.HTTPError as e:
-            if e.response.status_code in (403,404): continue
-            raise
-        for i in items:
-            s=i['snippet']
-            vid=s['resourceId']['videoId']
-            if i.get('status',{}).get('privacyStatus')=='public' and re.fullmatch('[a-zA-Z0-9_-]{11}',vid):
-                results[vid]=dict(id=vid,title=s['title'],by=s.get('videoOwnerChannelTitle') or s.get('channelTitle',''),date=s.get('publishedAt',''))
-                break
-    return sorted(results.values(), key=lambda x:x['date'],reverse=True)
+            if e.response.status_code==403:
+                reason=e.response.json().get('error',{}).get('errors',[{}])[0].get('reason')
+                if reason!='playlistItemsNotAccessible': raise
+            elif e.response.status_code!=404: raise
+        return out
+    channels=list(subs)[:50]
+    if channels:
+        for c in api('channels',part='contentDetails',id=','.join(channels),maxResults=50).get('items',[]):
+            pid=c.get('contentDetails',{}).get('relatedPlaylists',{}).get('uploads')
+            if pid: uploads.extend(collect(pid,1,4))
+    def add(v):
+        if v.get('status',{}).get('privacyStatus')!='public': return
+        sn=v['snippet']
+        key=v['id']
+        if not re.fullmatch('[a-zA-Z0-9_-]{11}',key): return
+        d=re.fullmatch(r'PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?',v.get('contentDetails',{}).get('duration',''))
+        h,m,s=[int(x or 0) for x in d.groups()] if d else (0,0,0)
+        duration=('%d:%02d:%02d'%(h,m,s) if h else '%d:%02d'%(m,s)) if h+m+s else ''
+        videos[key]=dict(id=key,title=sn['title'],by=sn.get('channelTitle',''),date=sn.get('publishedAt',''),
+            duration=duration,views=v.get('statistics',{}).get('viewCount',''))
+    parts='snippet,contentDetails,statistics,status'
+    if extended:
+        for v in pages('videos',2,part=parts,myRating='like'):
+            add(v)
+            if v['id'] in videos: likes.append(v['id'])
+        for pl in pages('playlists',1,part='snippet,status',mine='true'):
+            if pl.get('status',{}).get('privacyStatus')=='public':
+                lists.append(dict(title=pl['snippet']['title'],ids=collect(pl['id'],2,100)))
+                if len(lists)>=20: break
+    needed=list(dict.fromkeys(uploads+[k for p in lists for k in p['ids']]))
+    for n in range(0,len(needed),50):
+        for v in api('videos',part=parts,id=','.join(needed[n:n+50])).get('items',[]): add(v)
+    recent=sorted((k for k in dict.fromkeys(uploads) if k in videos),key=lambda k:videos[k]['date'],reverse=True)
+    for p in lists: p['ids']=[i for i in p['ids'] if i in videos]
+    return dict(videos=videos,recent=recent,likes=likes,lists=lists,channels=list(subs.values()),
+        extended=extended,updated=time.strftime('%Y-%m-%d %H:%M UTC',time.gmtime()))
 
 def run():
     flow=google_flow('/client.json')
@@ -79,15 +120,15 @@ def run():
                     r=requests.get('https://www.googleapis.com/youtube/v3/'+method,params=params,
                         headers={'Authorization':'Bearer '+flow.credentials.token},timeout=12)
                     r.raise_for_status()
-                    return r.json()['items']
-                rows=fetch_sample(api)
+                    return r.json()
+                rows=snapshot(api,os.environ.get('LIBRARY_MODE')=='full')
                 stage='Saving sample'
                 tmp=OUT.with_suffix('.new')
                 tmp.write_text(json.dumps(rows))
                 os.replace(tmp,OUT)
                 success=True
-                msg='Connected. Imported %d public uploads. Tap Home on the iPad test page.'%len(rows)
-                if not rows: msg+=' Check that the chosen YouTube channel has subscriptions.'
+                msg='Imported %d uploads, %d likes and %d playlists. Tap Home on the Mini.'%(len(rows['recent']),len(rows['likes']),len(rows['lists']))
+                if not rows['channels']: msg+=' Check that the chosen YouTube channel has subscriptions.'
                 print(msg)
                 self.reply(msg)
             except Exception as e:

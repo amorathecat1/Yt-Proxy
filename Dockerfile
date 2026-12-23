@@ -12,8 +12,8 @@ RUN curl -fSL --retry 3 -o /tmp/deno.zip https://github.com/denoland/deno/releas
 COPY --from=feeds /usr/local/bin/node /usr/local/bin/node
 COPY --from=feeds /app /app
 WORKDIR /app
-COPY ytproxy.py ./
-RUN node --version && yt-dlp --version && deno --version && python -m py_compile ytproxy.py
+COPY ytproxy.py visual.py ./
+RUN node --version && yt-dlp --version && deno --version && python -m py_compile ytproxy.py visual.py
 EXPOSE 8001
 CMD ["python3","-u","ytproxy.py"]
 RUN pip install --no-cache-dir google-auth-oauthlib==1.6.0
