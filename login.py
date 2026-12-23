@@ -1,4 +1,4 @@
-"""One-shot, PC-only OAuth test. The player container never sees Google credentials."""
+"""One-shot, PC-only OAuth login. The player container never sees Google credentials."""
 import os, json, time, secrets, re, random
 from pathlib import Path
 from http.server import HTTPServer, BaseHTTPRequestHandler

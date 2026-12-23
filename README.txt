@@ -1,6 +1,8 @@
-YT Proxy r14  /  Windows Docker Desktop  /  port 8001
+YT Proxy r14.1  /  Windows Docker Desktop  /  port 8001
 
 Update
+The player and worker are now ytproxy-player and ytproxy-sync.
+The image is ytproxy:local. Existing volume names stay unchanged.
 Extract into the existing proxy folder, keeping client.json private.
 Run start.bat and wait for both containers. Close and reopen the iPad app.
 Your existing Docker volumes and shortcut are reused. No login is needed
@@ -29,11 +31,11 @@ No API key needed. This uses your own Google Desktop OAuth client.
 Keep the client JSON private. Never send it, codes or cookies to anyone.
 
 A. Visit https://console.cloud.google.com/ and sign in. Open the project
-   selector, choose New Project, name it YT Proxy Test and select it.
+   selector, choose New Project, name it YT Proxy and select it.
 B. Go to https://console.cloud.google.com/apis/library/youtube.googleapis.com
    Confirm the same project. Enable YouTube Data API v3.
 C. Open Google Auth Platform at https://console.cloud.google.com/auth/overview
-   Click Get started if shown. Use YT Proxy Test as app name, your own
+   Click Get started if shown. Use YT Proxy as app name, your own
    email for support and contact, and External for audience. Leave it in
    Testing for this personal trial. Under Audience > Test users, add
    the Google account you will use to sign in. Save.
@@ -65,8 +67,8 @@ confirm In production, then run login.bat again. This broadens the Google
 OAuth audience beyond test users. Only approve your own project and the
 read-only YouTube permission. Google can still revoke access.
 
-The sign-in helper requests offline access. The new ytproxy-test-sync
-container runs alongside ytproxy-test. The local ytproxy-test-auth volume
+The sign-in helper requests offline access. The new ytproxy-sync
+container runs alongside ytproxy-player. The local ytproxy-test-auth volume
 holds a refresh token, client settings and subscription cache. Treat this
 volume as private. Files there are not encrypted by this app. The player
 does not mount it. Do not expose port 8001 outside your trusted network.
@@ -93,18 +95,18 @@ to remove the previous feed.
 
 CLEANUP AND TROUBLESHOOTING
 signout.bat or clear-sample.bat disconnects and deletes imported data. Reload Home. To revoke app access
-visit https://myaccount.google.com/connections and remove YT Proxy Test.
+visit https://myaccount.google.com/connections and remove YT Proxy.
 Delete client.json when done if you no longer want local sign-in.
 stop.bat stops both containers and keeps the authorization and data.
 To remove all saved data, clear the sample first, stop the proxy, then run
 docker volume rm ytproxy-test-sample ytproxy-test-auth ytproxy-test-jobs
-docker image rm ytproxy-test:local
-A missing test-login container when stopping is normal.
+docker image rm ytproxy:local
+A missing ytproxy-login container when stopping is normal.
 If the PC works and iPad fails, confirm both are on the same home network
 and TCP 8001 is allowed only on the Windows private network.
 Port busy? Check Docker Desktop for a different app using 8001 or 8765.
 Access denied? Confirm the test user, Desktop client and API project match.
-If a feed fails, inspect Docker Desktop > ytproxy-test > Logs.
+If a feed fails, inspect Docker Desktop > ytproxy-player > Logs.
 If reporting a problem, share the step and error only. Remove URLs,
 identifiers, credentials and personal information first.
 

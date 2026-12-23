@@ -5,7 +5,7 @@ from urllib.parse import urlparse, parse_qs, quote
 
 os.environ["PATH"] = os.path.expanduser("~/yt") + os.pathsep + os.environ.get("PATH", "")
 PORT = 8001
-HLS_DIR = "/tmp/ytproxy_test_hls"
+HLS_DIR = "/tmp/ytproxy_hls"
 DEFAULT_Q = "1080p60"
 CAPS = {'1080p60':(1080,60),'720p60':(720,60),'480p':(480,30),'360p':(360,30)}
 def selector(h,fps):
@@ -47,7 +47,7 @@ def stop_stream():
     state["proc"] = None
     shutil.rmtree(HLS_DIR, ignore_errors=True)
 
-LOG = "/tmp/ytproxy_test_ffmpeg.log"
+LOG = "/tmp/ytproxy_ffmpeg.log"
 
 def record(line):
     with open(LOG, "a") as out:
@@ -216,7 +216,7 @@ def feed_html(key):
                            capture_output=True, text=True, timeout=25)
         if r.returncode:
             print('Feed check failed', key, r.stderr[-400:],flush=True)
-            return 'Request failed. See Docker logs for ytproxy-test. Playback is independent.'
+            return 'Request failed. See Docker logs for ytproxy-player. Playback is independent.'
         items = json.loads(r.stdout.strip().splitlines()[-1])['items']
         if not items:
             return '0 videos returned. YouTube may leave a signed-out feed empty.'
