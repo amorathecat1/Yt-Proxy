@@ -55,7 +55,7 @@ def form(q='',active=''):
     return """<header><div class="wrap"><div class="top"><button id="hamb" aria-label="Menu" aria-expanded="false"><i></i></button>
 <a href="/" class="brand"><span class="logo"></span>YT Proxy</a>
 <form action="/search"><input type="text" name="q" placeholder="Search or paste a link" aria-label="Search or paste a link" value="%s"><button aria-label="Search"><i></i></button></form></div>
-<div id="tools" hidden><a class="btn" href="/library">Library</a><a class="btn" href="/likes">Liked videos</a><a class="btn" href="/playlists">Playlists</a><a class="btn" href="/tests">Playback tests</a> <span class="m">8001 r11</span></div>
+<div id="tools" hidden><a class="btn" href="/library">Library</a><a class="btn" href="/likes">Liked videos</a><a class="btn" href="/playlists">Playlists</a><a class="btn" href="/tests">Playback tests</a> <span class="m">8001 r12</span></div>
 <nav>%s</nav></div></header><main>"""%(e(q),nav)
 
 def data():
@@ -135,10 +135,10 @@ def shelf(path,q):
         else:
             body+='<h2>Find a video</h2><p class="hint">Search above or paste a YouTube link. To see subscriptions here, run login.bat on your PC. <a href="/library">Library setup</a></p>'
         if d.get('likes'):body+='<h2><a class="side" href="/likes">See all &#8250;</a>Liked videos</h2>'+grid(videos(d,d['likes'][:3]))
-        return body+'<a class="row" href="/mix">For You &#8250;<small>Mix related videos from your subscriptions</small></a><a class="row" href="/tests">Playback tests <small>YT Proxy &middot; 8001 r11</small></a>'
+        return body+'<a class="row" href="/mix">For You &#8250;<small>Mix related videos from your subscriptions</small></a><a class="row" href="/tests">Playback tests <small>YT Proxy &middot; 8001 r12</small></a>'
     if path=='/library':
         stamp=e(d.get('updated') or ('Earlier subscription sample' if items else 'No import yet'))
-        return head+'<h2>YouTube library</h2>'+refresh_bar(d)+''.join('<a class="row" href="/%s">%s &#8250;<small>%s</small></a>'%(url,title,count) for url,title,count in [('subs','Subscriptions',str(len(items))+' uploads'),('channels','Channels',str(len(d.get('channels',[])))+' subscriptions'),('likes','Liked videos',len(d.get('likes',[]))),('playlists','Public playlists',len(d.get('lists',[])))])+'''<p class="hint">Updates run every 30 minutes. Refresh checks all channels. Use login.bat on the PC to reconnect or change import options. Anyone who can reach this proxy can see imported data.</p><p class="m">History and Watch Later stay in this browser.</p>'''
+        return head+'<h2>YouTube library</h2>'+refresh_bar(d)+''.join('<a class="row" href="/%s">%s &#8250;<small>%s</small></a>'%(url,title,count) for url,title,count in [('subs','Subscriptions',str(len(items))+' uploads'),('channels','Channels',str(len(d.get('channels',[])))+' subscriptions'),('likes','Liked videos',len(d.get('likes',[]))),('playlists','Public playlists',len(d.get('lists',[])))])+'''<p class="hint">Manual updates only. Refresh checks all channels. Use login.bat on the PC to reconnect or change import options. Anyone who can reach this proxy can see imported data.</p><p class="m">History and Watch Later stay in this browser.</p>'''
     if path=='/channels':
         return head+'<h2>Subscribed channels</h2>'+(''.join('<a class="row" href="/search?q='+quote(name,safe='')+'">'+e(name)+'<small>Search YouTube</small></a>' for name in d.get('channels',[])) or '<p>Refresh the import on your PC.</p>')
     if path=='/playlists':

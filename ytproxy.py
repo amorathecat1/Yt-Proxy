@@ -78,7 +78,7 @@ def start_stream(vid, quality, marks=None, verify_first=True, prepared=None):
     if quality not in QUALITIES:
         quality = DEFAULT_Q
     with open(LOG,'w') as out:
-        print('YT Test 8001 r11 | requested=' + quality, file=out)
+        print('YT Test 8001 r12 | requested=' + quality, file=out)
     if prepared:
         began=time.monotonic()
         error=launch(prepared)

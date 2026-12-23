@@ -110,7 +110,7 @@ def run():
                 os.umask(0o077)
                 dest=AUTH
                 temp=dest.with_suffix('.new')
-                temp.write_text(json.dumps(dict(refresh_token=c.refresh_token,client_id=c.client_id,
+                temp.write_text(json.dumps(dict(import_once=True,refresh_token=c.refresh_token,client_id=c.client_id,
                     client_secret=c.client_secret,key=secrets.token_hex(16),extended=os.environ.get('LIBRARY_MODE')=='full')))
                 os.replace(temp,dest)
                 success=True

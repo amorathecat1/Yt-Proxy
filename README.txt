@@ -1,4 +1,4 @@
-YT PROXY   /   R11   /   PORT 8001 TEST
+YT PROXY   /   R12   /   PORT 8001 TEST
 Windows 11, x64 Docker Desktop running Linux containers
 
 Your usual app stays on 8000. This copy uses a different image, container,
@@ -6,13 +6,13 @@ storage and port. Home Screen link handling is retained.
 No change to your existing shortcut is needed.
 
 1. START OR UPDATE
-Already on R10? Extract all files over the existing test folder or use a
+Already on R11? Extract all files over the existing test folder or use a
 new folder. Keep client.json private. Your imported sample lives in the
-same Docker volume. Run login.bat once after updating to enable sync.
+same Docker volume. An existing R11 login carries over. No new login needed.
 
 Extract the entire ZIP into its own folder, e.g. G:\ytproxy-test.
 Start Docker Desktop. Double-click start.bat and wait for the build.
-No browser opens automatically. Tap the menu at top left to see 8001 r11.
+No browser opens automatically. Tap the menu at top left to see 8001 r12.
 The command window can be closed once the test starts.
 On the Mini use Safari and the same PC address as usual but end it in
 :8001 instead of :8000. Example http://192.0.2.50:8001
@@ -23,11 +23,11 @@ The test page is plain HTTP. Anyone who can reach 8001 can see the
 sample and control test playback. No accounts or pairing on that page.
 
 2. YOUR NEW HOME SCREEN
-The existing subscription sample displays immediately. For a larger import,
-run login.bat after starting R11. Choose S for subscriptions or F to include
+The existing subscription sample displays immediately. For a new connection,
+run login.bat after starting R12. Choose S for subscriptions or F to include
 likes and public playlists. Open http://127.0.0.1:8765/start manually on
 that PC when prompted. Use the same Google project and client.json.
-If the import takes a while, leave the window open until it reports counts.
+After connecting, open Library to follow the first import.
 Refresh Home on the iPad after it finishes.
 
 Library shows the last import time and lists. For You mixes related results
@@ -91,7 +91,7 @@ G. Sign in only on Google's site. Choose the account/channel you use for
 H. Under From your subscriptions, tap Related for suggestions or a title
    to play it. If empty, check the selected account has subscriptions.
 
-BACKGROUND UPDATES
+MANUAL UPDATES
 For an existing project go to https://console.cloud.google.com/auth/audience
 Select your project. External projects in Testing generally issue YouTube
 refresh tokens for seven days. To avoid this limit, choose Publish app,
@@ -110,9 +110,10 @@ a refresh. The player never needs the token.
 The first pass checks all subscribed channels with accessible upload lists.
 Allow several minutes. Each pass uses up to 50 recent entries per channel,
 ranks candidates by publication time and shows up to 200 public videos.
-This can differ from YouTube's own feed. Every 30 minutes after completion,
-the worker revisits up to 125 channels, oldest check first. The subscription
-roster and optional extras refresh daily. Full mode includes up to 100
+This can differ from YouTube's own feed. After an initial import at sign-in,
+only the Refresh button requests a sync. Launching the app, restarting
+Docker or browsing your feed does not trigger a scheduled API check.
+Full mode includes up to 100
 public-video likes and up to 20 public playlists from the first 50 owned
 playlists, up to 100 videos each. Watch Later and History remain local.
 

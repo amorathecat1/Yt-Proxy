@@ -39,33 +39,26 @@ class Budget:
                 self.remaining=20
             self.remaining-=1
 
-def refresh(account,old,full,api):
+def refresh(account,api):
     def pages(method,**q):
         while True:
             r=api(method,maxResults=50,**q)
             yield from r.get('items',[])
             if not r.get('nextPageToken'):break
             q['pageToken']=r['nextPageToken']
-    if old.get('key')!=account['key']:old={}
-    now=time.time()
-    rebuild=full or now-old.get('library_time',0)>=86400
-    if rebuild:
-        channels={}
-        for row in pages('subscriptions',part='snippet',mine='true',order='relevance'):
-            sn=row['snippet']
-            channels[sn['resourceId']['channelId']]=sn.get('title','')
-        ids=list(channels)
-        lists={}
-        for n in range(0,len(ids),50):
-            for item in api('channels',part='contentDetails',id=','.join(ids[n:n+50]),maxResults=50).get('items',[]):
-                pid=item.get('contentDetails',{}).get('relatedPlaylists',{}).get('uploads')
-                if pid:lists[item['id']]=pid
-        lib=snapshot(api,account['extended'])
-    else:
-        channels,lists,lib=old['channels'],old['lists'],old['library']
-    entries={k:v for k,v in old.get('entries',{}).items() if k in lists}
-    order=sorted(lists,key=lambda k:entries.get(k,{}).get('checked',0))
-    check=order if full or not old else order[:125]
+    channels={}
+    for row in pages('subscriptions',part='snippet',mine='true',order='relevance'):
+        sn=row['snippet']
+        channels[sn['resourceId']['channelId']]=sn.get('title','')
+    ids=list(channels)
+    lists={}
+    for n in range(0,len(ids),50):
+        for item in api('channels',part='contentDetails',id=','.join(ids[n:n+50]),maxResults=50).get('items',[]):
+            pid=item.get('contentDetails',{}).get('relatedPlaylists',{}).get('uploads')
+            if pid:lists[item['id']]=pid
+    lib=snapshot(api,account['extended'])
+    entries={}
+    check=list(lists)
     def fetch(k):
         try:
             r=api('playlistItems',part='contentDetails,status',playlistId=lists[k],maxResults=50,
@@ -91,11 +84,9 @@ def refresh(account,old,full,api):
     result['videos'].update(details['videos'])
     result['recent']=details['recent'][:200]
     result['updated']=time.strftime('%Y-%m-%d %H:%M UTC',time.gmtime())
-    state=dict(key=account['key'],channels=channels,lists=lists,entries=entries,library=lib,
-               library_time=now if rebuild else old['library_time'],updated=time.time())
-    return result,state
+    return result,len(lists)
 
-def sync(account,old,full,budget):
+def sync(account,budget):
     cred=Credentials(None,refresh_token=account['refresh_token'],token_uri='https://oauth2.googleapis.com/token',
                      client_id=account['client_id'],client_secret=account['client_secret'],scopes=SCOPES)
     cred.refresh(Request())
@@ -107,51 +98,49 @@ def sync(account,old,full,budget):
             headers={'Authorization':'Bearer '+cred.token},timeout=20)
         r.raise_for_status()
         return r.json()
-    result,state=refresh(account,old,full,api)
+    result,count=refresh(account,api)
     if read(AUTH).get('key')!=account['key']:return
     save(OUT,result)
-    save(STATE,state)
-    report('Updated %d uploads from %d subscriptions. Checked %d channels this pass.'%(
-        len(result['recent']),len(state['channels']),len(state['lists']) if full or not old else min(125,len(state['lists']))))
+    save(STATE,dict(key=account['key'],updated=time.time()))
+    report('Updated %d uploads from %d subscriptions. Checked %d channels.'%(
+        len(result['recent']),len(result['channels']),count))
+
+def step(previous,budget):
+    account=read(AUTH)
+    key=account.get('key')
+    if not key:
+        if previous is not False:report('Run login.bat on your PC to enable refresh.',linked=False)
+        FLAG.unlink(missing_ok=True)
+        return False
+    if previous==key and not FLAG.exists():return key
+    state=read(STATE)
+    initial=account.get('import_once') and state.get('key')!=key
+    manual=FLAG.exists()
+    FLAG.unlink(missing_ok=True)
+    if not initial and not manual:
+        status=read(STATUS)
+        if status.get('linked',True):
+            report('Manual refresh enabled. Tap Refresh to update.')
+        return key
+    if not initial and state.get('key')==key:
+        wait=state.get('updated',0)+300-time.time()
+        if wait>0:
+            report('Please wait %d seconds before refreshing again.'%int(wait+1))
+            return key
+    # Claim a new login once, even if a network failure or restart interrupts it.
+    save(STATE,dict(key=key,updated=0))
+    report('Updating your library…',True)
+    try:sync(account,budget)
+    except RefreshError:report('Google authorization failed. Run login.bat again on the PC.',linked=False)
+    except Limit:report('API budget reached. Previous feed retained. Try Refresh later.')
+    except Exception as exc:report('Refresh failed (%s). Previous feed retained. Tap Refresh to retry.'%type(exc).__name__)
+    return key
 
 def main():
     os.umask(0o077)
     budget=Budget()
     previous=None
-    due=0
-    manual_after=0
     while True:
-        account=read(AUTH)
-        key=account.get('key')
-        if not key:
-            if previous is not False:report('Run login.bat on your PC to enable refresh.',linked=False)
-            previous=False
-            FLAG.unlink(missing_ok=True)
-        else:
-            now=time.time()
-            if previous!=key:
-                old=read(STATE)
-                due=old.get('updated',0)+1800 if old.get('key')==key else 0
-                previous=key
-                manual_after=0
-                if due>now:report('Automatic refresh enabled.')
-            manual=FLAG.exists()
-            if manual:
-                FLAG.unlink(missing_ok=True)
-                if now<manual_after:
-                    report('Please wait %d minutes before another full refresh.'%int((manual_after-now)//60+1))
-                    manual=False
-            if now>=due or manual:
-                old=read(STATE)
-                if old.get('key')!=key:old={}
-                full=manual or not old
-                report('Updating your library…',True)
-                try:sync(account,old,full,budget)
-                except RefreshError:report('Google authorization failed. Run login.bat again on the PC.',linked=False)
-                except Limit:report('Local API budget reached. Keeping your last feed until quota frees up.')
-                except Exception as exc:report('Refresh failed (%s). Previous feed retained.'%type(exc).__name__)
-                FLAG.unlink(missing_ok=True)
-                due=time.time()+1800
-                if full:manual_after=time.time()+300
+        previous=step(previous,budget)
         time.sleep(3)
 if __name__=='__main__':main()
