@@ -42,7 +42,7 @@ def page(body):
             "<title>YT Test</title><style>" + CSS + "</style></head><body>" + body + STAY_JS + "</body></html>")
 
 def form(q=""):
-    return ("<p style='margin:0 0 8px'><a href='javascript:history.back()'>&#9664; Back</a> &nbsp; <a href='/'>Home</a> &nbsp; <a href='/'>YT Test &middot; 8001 r7</a></p>"
+    return ("<p style='margin:0 0 8px'><a href='javascript:history.back()'>&#9664; Back</a> &nbsp; <a href='/'>Home</a> &nbsp; <a href='/'>YT Test &middot; 8001 r8</a></p>"
             "<form action='/search'><input type='text' name='q' placeholder='Search YouTube or paste a link' value='"
             + html.escape(q, quote=True) + "'> <button>Go</button></form>")
 
@@ -91,7 +91,7 @@ def start_stream(vid, quality, marks=None, verify_first=True):
     if quality not in QUALITIES:
         quality = DEFAULT_Q
     with open(LOG,'w') as out:
-        print('YT Test 8001 r7 | requested=' + quality, file=out)
+        print('YT Test 8001 r8 | requested=' + quality, file=out)
     for retry in (False,True):
         verify = verify_first or retry
         record('Checking formats' if verify else 'Standard lookup')
@@ -409,6 +409,79 @@ def relay(h,path):
         return h.send(206,data[lo:hi+1],mime,'bytes %d-%d/%d'%(lo,hi,size))
     return h.send(200,data,mime)
 
+import random
+mix_lock = threading.Lock()
+mix_cache = {}
+
+def saved_uploads():
+    try:
+        with open('/sample/uploads.json') as src:
+            rows=json.load(src)
+        return [x for x in rows if isinstance(x,dict) and ID_RE.fullmatch(str(x.get('id','')))][:8]
+    except (OSError, ValueError, TypeError):
+        return []
+
+def suggestions(key):
+    with mix_lock:
+        stamp,items=mix_cache.get(key,(0,[]))
+        if items and time.monotonic()-stamp<900: return items
+    if not feed_slots.acquire(False): return []
+    try:
+        r=subprocess.run(['node',os.path.join(os.path.dirname(__file__),'feed.mjs'),key],
+                         capture_output=True,text=True,timeout=15)
+        if r.returncode: return []
+        items=json.loads(r.stdout.strip().splitlines()[-1])['items']
+        rows=[x for x in items if isinstance(x,dict) and ID_RE.fullmatch(str(x.get('id',''))) and x.get('title')]
+        if rows:
+            with mix_lock:
+                if len(mix_cache)>=16: mix_cache.pop(next(iter(mix_cache)))
+                mix_cache[key]=(time.monotonic(),rows)
+        return rows
+    except (OSError, ValueError, TypeError, IndexError, KeyError, subprocess.TimeoutExpired):
+        return []
+    finally:
+        feed_slots.release()
+
+def make_mix():
+    seeds=saved_uploads()
+    if not seeds: return '<p>No subscription sample found. Import subscriptions first.</p>'
+    seen={s['id'] for s in seeds}
+    random.shuffle(seeds)
+    seeds=seeds[:3]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        groups=list(pool.map(suggestions,[s['id'] for s in seeds]))
+    rows=[]
+    counts={}
+    def esc(x): return html.escape(str(x or ''))
+    for idx in range(max(map(len,groups))):
+        for seed,group in zip(seeds,groups):
+            if idx>=len(group): continue
+            x=group[idx]
+            vid=x['id']
+            channel=str(x.get('by') or '').strip().casefold()
+            if vid in seen or (channel and counts.get(channel,0)>=2): continue
+            seen.add(vid)
+            counts[channel]=counts.get(channel,0)+1
+            rows.append('<div class="r"><a href="/direct?v=%s"><img src="/thumb?v=%s">%s</a>'
+                        '<div class="m">%s &nbsp; %s</div><div class="m">Related to %s</div>'
+                        '<p><a href="/check?v=%s">Related</a> &nbsp; <a href="/watch?v=%s">Classic R6</a></p></div>' %
+                        (vid,vid,esc(x['title']),esc(x.get('by')),esc(x.get('duration')),esc(seed.get('title')),vid,vid))
+            if len(rows)>=15: return ''.join(rows)
+    return ''.join(rows) or '<p>No suggestions came back. Try another mix or open Home.</p>'
+
+MIX_PAGE="""<h3>For You</h3>
+<p class="m">YT Proxy mixes signed-out Up Next results from your imported subscriptions. Tap a title for Direct HLS.</p>
+<p><a href="/mix">Shuffle</a></p>
+<div id="mix">Finding related videos...</div>
+<script>
+(function(){
+ var req=new XMLHttpRequest(), box=document.getElementById('mix');
+ req.open('GET','/mix-items?t='+Date.now(),true);
+ req.onreadystatechange=function(){if(req.readyState===4)box.innerHTML=req.status===200?req.responseText:'Try Shuffle again.';};
+ req.send();
+})();
+</script>"""
+
 class H(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
@@ -441,8 +514,10 @@ class H(BaseHTTPRequestHandler):
             vid=q.get('v',[''])[0]
             if not ID_RE.fullmatch(vid): return self.send(400,'Invalid ID')
             return self.send(200,page(direct_page(vid)))
+        if u.path=='/mix': return self.send(200,page(form()+MIX_PAGE))
+        if u.path=='/mix-items': return self.send(200,make_mix())
         if u.path == "/":
-            return self.send(200, page(form() + '<p><b>Sample benchmark</b> &nbsp; <a href="/direct?v='+BENCH+'">Direct HLS</a> &nbsp; | &nbsp; <a href="/watch?v='+BENCH+'">Classic R6</a></p>' + uploads() + """<h3>Recommendation tests</h3>
+            return self.send(200, page(form() + '<p><a href="/mix"><b>For You</b> &nbsp; Mix recommendations from your subscriptions</a></p><p><b>Sample benchmark</b> &nbsp; <a href="/direct?v='+BENCH+'">Direct HLS</a> &nbsp; | &nbsp; <a href="/watch?v='+BENCH+'">Classic R6</a></p>' + uploads() + """<h3>Recommendation tests</h3>
 <p>Try a feed without starting video playback.</p>
 <p><a href="/check?v=aqz-KE-bpKQ">Up next for Big Buck Bunny</a></p>
 <p><a href="/check?v=jNQXAC9IVRw">Up next for Me at the zoo</a></p>
