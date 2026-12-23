@@ -42,7 +42,7 @@ def page(body):
             "<title>YT Test</title><style>" + CSS + "</style></head><body>" + body + STAY_JS + "</body></html>")
 
 def form(q=""):
-    return ("<p style='margin:0 0 8px'><a href='javascript:history.back()'>&#9664; Back</a> &nbsp; <a href='/'>Home</a> &nbsp; <a href='/'>YT Test &middot; 8001 r5</a></p>"
+    return ("<p style='margin:0 0 8px'><a href='javascript:history.back()'>&#9664; Back</a> &nbsp; <a href='/'>Home</a> &nbsp; <a href='/'>YT Test &middot; 8001 r6</a></p>"
             "<form action='/search'><input type='text' name='q' placeholder='Search YouTube or paste a link' value='"
             + html.escape(q, quote=True) + "'> <button>Go</button></form>")
 
@@ -82,7 +82,7 @@ def read_errors(pipe, report):
                 report.append(message)
                 record(message)
 
-def start_stream(vid, quality, marks=None):
+def start_stream(vid, quality, marks=None, verify_first=True):
     if marks is None:
         marks = []
     began = time.monotonic()
@@ -91,20 +91,21 @@ def start_stream(vid, quality, marks=None):
     if quality not in QUALITIES:
         quality = DEFAULT_Q
     with open(LOG,'w') as out:
-        print('YT Test 8001 r5 | requested=' + quality, file=out)
-    for check in (False,True):
-        record('Refreshing links with format checks' if check else 'Initial request')
+        print('YT Test 8001 r6 | requested=' + quality, file=out)
+    for retry in (False,True):
+        verify = verify_first or retry
+        record('Checking formats' if verify else 'Standard lookup')
         args = ["yt-dlp", "--no-playlist", "-J", "-f", QUALITIES[quality]]
-        if check:
+        if verify:
             args.append("--check-formats")
         began = time.monotonic()
-        label = 'Retry lookup' if check else 'Link lookup'
+        label = 'Retry lookup' if retry else ('Checked lookup' if verify else 'Link lookup')
         try:
             result = subprocess.run(args+["https://www.youtube.com/watch?v="+vid],
                 capture_output=True,text=True,timeout=60)
         except subprocess.TimeoutExpired:
             record('yt-dlp timeout')
-            return 'Link lookup timed out.' if not check else 'HTTP 403. Fresh link check timed out.'
+            return 'Link lookup timed out.' if not retry else 'HTTP 403. Fresh link check timed out.'
         finally:
             marks.append((label, time.monotonic()-began))
         for term in ('403','signature extraction failed','challenge solving failed','sign in','requested format is not available'):
@@ -116,17 +117,17 @@ def start_stream(vid, quality, marks=None):
             if result.returncode or not all(i.get('url','').startswith(('http://','https://')) for i in inputs):
                 raise ValueError()
         except (ValueError,TypeError,AttributeError):
-            if not check and '403' in result.stderr:
+            if not retry and '403' in result.stderr:
                 continue
-            error = 'No usable stream found.' if not check else 'HTTP 403. No verified replacement stream found.'
+            error = 'No usable stream found.' if not retry else 'HTTP 403. No verified replacement stream found.'
             record(error)
             return error
         began = time.monotonic()
         try:
             error = launch(inputs[:2])
         finally:
-            marks.append(('FFmpeg retry' if check else 'FFmpeg', time.monotonic()-began))
-        if not error or 'HTTP 403' not in error or check:
+            marks.append(('FFmpeg retry' if retry else 'FFmpeg', time.monotonic()-began))
+        if not error or 'HTTP 403' not in error or retry:
             return error
 
 def launch(inputs):
@@ -324,14 +325,17 @@ class H(BaseHTTPRequestHandler):
         if u.path == "/watch":
             vid = q.get("v", [""])[0]
             ql = q.get("q", [DEFAULT_Q])[0]
-            if not ID_RE.match(vid):
+            if not ID_RE.fullmatch(vid):
                 return self.send(400, "bad id")
+            if ql not in QUALITIES:
+                ql = DEFAULT_Q
+            verify_first = q.get('mode',['checked'])[0] != 'standard'
             print("Watching:", vid, ql)
             arrival = time.monotonic()
             with lock:
                 marks = [('Queue',time.monotonic()-arrival)]
                 try:
-                    err = start_stream(vid, ql, marks)
+                    err = start_stream(vid, ql, marks, verify_first)
                 except (subprocess.TimeoutExpired, OSError):
                     err = 'Stream startup failed or timed out.' 
                 marks.append(('Server total',time.monotonic()-arrival))
@@ -339,6 +343,8 @@ class H(BaseHTTPRequestHandler):
                 print(timing, flush=True)
                 record(timing)
             stats = '<p class="m">' + timing + '</p>'
+            alt, name = ('standard','R5 lookup') if verify_first else ('checked','R6 checked lookup')
+            stats += '<p class="m"><a href="/watch?v=%s&amp;q=%s&amp;mode=%s">Restart with %s</a></p>' % (vid,ql,alt,name)
             links = " | ".join("<a href='/watch?v=" + vid + "&q=" + k + "'>" + k + "</a>" for k in QUALITIES)
             if err:
                 return self.send(500, page(form() + "<p>" + html.escape(err) + "</p><p>Try another quality: "+links+"</p>"+stats+panel(vid)))
