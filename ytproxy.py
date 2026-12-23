@@ -42,7 +42,7 @@ def page(body):
             "<title>YT Test</title><style>" + CSS + "</style></head><body>" + body + STAY_JS + "</body></html>")
 
 def form(q=""):
-    return ("<p style='margin:0 0 8px'><a href='javascript:history.back()'>&#9664; Back</a> &nbsp; <a href='/'>Home</a> &nbsp; <a href='/'>YT Test &middot; 8001 r4</a></p>"
+    return ("<p style='margin:0 0 8px'><a href='javascript:history.back()'>&#9664; Back</a> &nbsp; <a href='/'>Home</a> &nbsp; <a href='/'>YT Test &middot; 8001 r5</a></p>"
             "<form action='/search'><input type='text' name='q' placeholder='Search YouTube or paste a link' value='"
             + html.escape(q, quote=True) + "'> <button>Go</button></form>")
 
@@ -82,23 +82,31 @@ def read_errors(pipe, report):
                 report.append(message)
                 record(message)
 
-def start_stream(vid, quality):
+def start_stream(vid, quality, marks=None):
+    if marks is None:
+        marks = []
+    began = time.monotonic()
     stop_stream()
+    marks.append(('Cleanup', time.monotonic()-began))
     if quality not in QUALITIES:
         quality = DEFAULT_Q
     with open(LOG,'w') as out:
-        print('YT Test 8001 r4 | requested=' + quality, file=out)
+        print('YT Test 8001 r5 | requested=' + quality, file=out)
     for check in (False,True):
         record('Refreshing links with format checks' if check else 'Initial request')
         args = ["yt-dlp", "--no-playlist", "-J", "-f", QUALITIES[quality]]
         if check:
             args.append("--check-formats")
+        began = time.monotonic()
+        label = 'Retry lookup' if check else 'Link lookup'
         try:
             result = subprocess.run(args+["https://www.youtube.com/watch?v="+vid],
                 capture_output=True,text=True,timeout=60)
         except subprocess.TimeoutExpired:
             record('yt-dlp timeout')
             return 'Link lookup timed out.' if not check else 'HTTP 403. Fresh link check timed out.'
+        finally:
+            marks.append((label, time.monotonic()-began))
         for term in ('403','signature extraction failed','challenge solving failed','sign in','requested format is not available'):
             if term in result.stderr.lower():
                 record('yt-dlp reported: '+term)
@@ -113,7 +121,11 @@ def start_stream(vid, quality):
             error = 'No usable stream found.' if not check else 'HTTP 403. No verified replacement stream found.'
             record(error)
             return error
-        error = launch(inputs[:2])
+        began = time.monotonic()
+        try:
+            error = launch(inputs[:2])
+        finally:
+            marks.append(('FFmpeg retry' if check else 'FFmpeg', time.monotonic()-began))
         if not error or 'HTTP 403' not in error or check:
             return error
 
@@ -315,17 +327,24 @@ class H(BaseHTTPRequestHandler):
             if not ID_RE.match(vid):
                 return self.send(400, "bad id")
             print("Watching:", vid, ql)
+            arrival = time.monotonic()
             with lock:
+                marks = [('Queue',time.monotonic()-arrival)]
                 try:
-                    err = start_stream(vid, ql)
+                    err = start_stream(vid, ql, marks)
                 except (subprocess.TimeoutExpired, OSError):
                     err = 'Stream startup failed or timed out.' 
+                marks.append(('Server total',time.monotonic()-arrival))
+                timing = ' | '.join('%s %.2fs' % item for item in marks)
+                print(timing, flush=True)
+                record(timing)
+            stats = '<p class="m">' + timing + '</p>'
             links = " | ".join("<a href='/watch?v=" + vid + "&q=" + k + "'>" + k + "</a>" for k in QUALITIES)
             if err:
-                return self.send(500, page(form() + "<p>" + html.escape(err) + "</p><p>Try another quality: "+links+"</p>"+panel(vid)))
+                return self.send(500, page(form() + "<p>" + html.escape(err) + "</p><p>Try another quality: "+links+"</p>"+stats+panel(vid)))
             body = (form() + "<video controls playsinline webkit-playsinline src='/hls/stream.m3u8'></video>"
                     "<p class='m'>Quality: " + links + "</p>")
-            return self.send(200, page(body + panel(vid)))
+            return self.send(200, page(body + stats + panel(vid)))
         if u.path in ("/icon.png", "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png"):
             return self.send(200, ICON, "image/png")
         if u.path == "/thumb":
