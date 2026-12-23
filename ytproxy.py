@@ -42,7 +42,7 @@ def page(body):
             "<title>YT Test</title><style>" + CSS + "</style></head><body>" + body + STAY_JS + "</body></html>")
 
 def form(q=""):
-    return ("<p style='margin:0 0 8px'><a href='javascript:history.back()'>&#9664; Back</a> &nbsp; <a href='/'>Home</a> &nbsp; <a href='/'>YT Test &middot; 8001 r3</a></p>"
+    return ("<p style='margin:0 0 8px'><a href='javascript:history.back()'>&#9664; Back</a> &nbsp; <a href='/'>Home</a> &nbsp; <a href='/'>YT Test &middot; 8001 r4</a></p>"
             "<form action='/search'><input type='text' name='q' placeholder='Search YouTube or paste a link' value='"
             + html.escape(q, quote=True) + "'> <button>Go</button></form>")
 
@@ -55,32 +55,90 @@ def stop_stream():
         except subprocess.TimeoutExpired:
             p.kill()
             p.wait()
+    reader = state.pop("reader",None)
+    if reader: reader.join(2)
     state["proc"] = None
     shutil.rmtree(HLS_DIR, ignore_errors=True)
 
+LOG = "/tmp/ytproxy_test_ffmpeg.log"
+
+def record(line):
+    with open(LOG, "a") as out:
+        print(line, file=out)
+
+def read_errors(pipe, report):
+    # Store categories only. Raw diagnostics can include signed links and IPs.
+    with pipe:
+        for line in pipe:
+            low = line.lower()
+            match = re.search(r'(?:http error |server returned )([45][0-9]{2})', low)
+            if match:
+                message = "HTTP " + match.group(1)
+            else:
+                message = next((m for m in ("invalid data found","no space left","unrecognized option",
+                    "connection timed out","connection reset","network is unreachable","error opening input",
+                    "failed to resolve","end of file","connection refused","input/output error") if m in low),None)
+            if message and message not in report:
+                report.append(message)
+                record(message)
+
 def start_stream(vid, quality):
     stop_stream()
+    if quality not in QUALITIES:
+        quality = DEFAULT_Q
+    with open(LOG,'w') as out:
+        print('YT Test 8001 r4 | requested=' + quality, file=out)
+    for check in (False,True):
+        record('Refreshing links with format checks' if check else 'Initial request')
+        args = ["yt-dlp", "--no-playlist", "-J", "-f", QUALITIES[quality]]
+        if check:
+            args.append("--check-formats")
+        try:
+            result = subprocess.run(args+["https://www.youtube.com/watch?v="+vid],
+                capture_output=True,text=True,timeout=60)
+        except subprocess.TimeoutExpired:
+            record('yt-dlp timeout')
+            return 'Link lookup timed out.' if not check else 'HTTP 403. Fresh link check timed out.'
+        for term in ('403','signature extraction failed','challenge solving failed','sign in','requested format is not available'):
+            if term in result.stderr.lower():
+                record('yt-dlp reported: '+term)
+        try:
+            data = json.loads(result.stdout)
+            inputs = data.get('requested_formats') or [data]
+            if result.returncode or not all(i.get('url','').startswith(('http://','https://')) for i in inputs):
+                raise ValueError()
+        except (ValueError,TypeError,AttributeError):
+            if not check and '403' in result.stderr:
+                continue
+            error = 'No usable stream found.' if not check else 'HTTP 403. No verified replacement stream found.'
+            record(error)
+            return error
+        error = launch(inputs[:2])
+        if not error or 'HTTP 403' not in error or check:
+            return error
+
+def launch(inputs):
     os.makedirs(HLS_DIR, exist_ok=True)
-    fmt = QUALITIES.get(quality, QUALITIES[DEFAULT_Q])
-    r = subprocess.run(["yt-dlp", "-g", "--no-warnings", "-f", fmt, "https://www.youtube.com/watch?v=" + vid],
-                       capture_output=True, text=True, timeout=60)
-    urls = [u for u in r.stdout.split("\n") if u.strip()]
-    if not urls:
-        return "yt-dlp error: " + (r.stderr.strip()[-300:] or "no stream found")
-    cmd = ["ffmpeg", "-loglevel", "warning", "-readrate", "1.1", "-readrate_initial_burst", "15"]
-    for u in urls[:2]:
-        cmd += ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5", "-i", u]
+    cmd = ["ffmpeg", "-nostdin", "-loglevel", "warning", "-readrate", "1.1", "-readrate_initial_burst", "15"]
+    for item in inputs:
+        fmt_id = str(item.get('format_id',''))
+        record('Input format: '+(fmt_id if re.fullmatch('[A-Za-z0-9_-]{1,32}',fmt_id) else 'unknown'))
+        headers = ''
+        for key,value in (item.get("http_headers") or {}).items():
+            if key.lower() in {'user-agent','accept','accept-language','referer','origin'} and isinstance(value,str) and re.fullmatch(r'[ -~]+',value):
+                headers += key + ': ' + value + '\r\n'
+        if headers:
+            cmd += ['-headers', headers]
+        cmd += ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5", "-i", item['url']]
     cmd += ["-c", "copy", "-f", "hls", "-hls_time", "4", "-hls_list_size", "90",
             "-hls_flags", "delete_segments",
             "-hls_segment_filename", os.path.join(HLS_DIR, "seg%d.ts"),
             os.path.join(HLS_DIR, "stream.m3u8")]
-    logpath = "/tmp/ytproxy_test_ffmpeg.log"
-    with open(logpath, "w"):
-        pass
-    with open(logpath, "a") as log:
-        print("YT Test 8001 r3 | quality=%s inputs=%d" %
-              (quality if quality in QUALITIES else DEFAULT_Q, len(urls[:2])), file=log, flush=True)
-        proc = subprocess.Popen(cmd, stdout=log, stderr=log)
+    proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,errors="replace")
+    report = []
+    reader = threading.Thread(target=read_errors,args=(proc.stderr,report),daemon=True)
+    reader.start()
+    state['reader'] = reader
     state["proc"] = proc
     deadline = time.monotonic() + 45
     while True:
@@ -113,20 +171,10 @@ def start_stream(vid, quality):
     summary = "Startup: %s | exit=%s segments=%d complete=%s" % (
         "failed" if error else "ready", status if status is not None else "running", count, done)
     print(summary, flush=True)
-    with open(logpath, "a") as log:
-        print(summary, file=log)
+    record(summary)
     if error:
         stop_stream()
-        with open(logpath, errors="replace") as log:
-            details = log.read().lower()
-        for marker, reason in (("403 forbidden","Source refused access (HTTP 403)."),
-                               ("404 not found","Source missing (HTTP 404)."),
-                               ("invalid data found","Input was not recognized as media."),
-                               ("no space left","Docker storage is full."),
-                               ("unrecognized option","FFmpeg option unsupported.")):
-            if marker in details:
-                return error + " " + reason
-        return error + " Check /tmp/ytproxy_test_ffmpeg.log inside ytproxy-test."
+        return error + " " + (", ".join(report) if report else "See the test log for the startup summary.")
     return None
 
 def fmt_dur(s):
@@ -272,9 +320,9 @@ class H(BaseHTTPRequestHandler):
                     err = start_stream(vid, ql)
                 except (subprocess.TimeoutExpired, OSError):
                     err = 'Stream startup failed or timed out.' 
-            if err:
-                return self.send(500, page(form() + "<p>" + html.escape(err) + "</p>"+panel(vid)))
             links = " | ".join("<a href='/watch?v=" + vid + "&q=" + k + "'>" + k + "</a>" for k in QUALITIES)
+            if err:
+                return self.send(500, page(form() + "<p>" + html.escape(err) + "</p><p>Try another quality: "+links+"</p>"+panel(vid)))
             body = (form() + "<video controls playsinline webkit-playsinline src='/hls/stream.m3u8'></video>"
                     "<p class='m'>Quality: " + links + "</p>")
             return self.send(200, page(body + panel(vid)))
